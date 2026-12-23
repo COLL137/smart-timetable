@@ -33,14 +33,15 @@ app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
 db = SQLAlchemy(app)
 
-# Enable SQLite foreign-key enforcement for Flask database connections.
-with app.app_context():
+# Enable SQLite foreign-key enforcement only for SQLite connections.
+if database_uri.startswith("sqlite"):
+    with app.app_context():
 
-    @event.listens_for(db.engine, "connect")
-    def enable_sqlite_foreign_keys(dbapi_connection, connection_record):
-        cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.close()
+        @event.listens_for(db.engine, "connect")
+        def enable_sqlite_foreign_keys(dbapi_connection, connection_record):
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
 
 
 # =========================
