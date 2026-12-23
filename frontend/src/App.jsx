@@ -7,13 +7,19 @@ import StudentGroups from "./pages/StudentGroups";
 import Institutions from "./pages/Institutions";
 import Timetable from "./pages/Timetable";
 import Dashboard from "./pages/Dashboard";
-import { API } from "./api";
+import Auth from "./pages/Auth";
+import { API, authFetch } from "./api";
 
 import "./App.css";
 
 function App() {
   const [institutions, setInstitutions] = useState([]);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [authToken, setAuthToken] = useState(() =>
+    localStorage.getItem("smart-timetable-auth-token"),
+  );
+  const [currentUser, setCurrentUser] = useState(null);
+  const [authChecked, setAuthChecked] = useState(false);
 
   const [institutionId, setInstitutionId] = useState(() => {
     return localStorage.getItem("smart-timetable-institution") || "";
@@ -34,9 +40,51 @@ function App() {
   useEffect(() => {
     let ignore = false;
 
-    async function fetchInstitutions() {
+    async function verifySession() {
+      if (!authToken) {
+        setAuthChecked(true);
+        return;
+      }
+
       try {
-        const response = await fetch(`${API}/institutions`);
+        const response = await authFetch(`${API}/auth/me`);
+        const data = await response.json();
+
+        if (!response.ok) {
+          throw new Error(data.error || "Session expired.");
+        }
+
+        if (!ignore) {
+          setCurrentUser(data.user);
+        }
+      } catch {
+        localStorage.removeItem("smart-timetable-auth-token");
+        if (!ignore) {
+          setAuthToken(null);
+          setCurrentUser(null);
+        }
+      } finally {
+        if (!ignore) {
+          setAuthChecked(true);
+        }
+      }
+    }
+
+    verifySession();
+
+    return () => {
+      ignore = true;
+    };
+  }, [authToken]);
+
+  useEffect(() => {
+    let ignore = false;
+
+    async function fetchInstitutions() {
+      if (!authToken) return;
+
+      try {
+        const response = await authFetch(`${API}/institutions`);
 
         if (!response.ok) {
           throw new Error("Could not load institutions.");
@@ -79,7 +127,7 @@ function App() {
     return () => {
       ignore = true;
     };
-  }, []);
+  }, [authToken]);
 
   useEffect(() => {
     if (institutionId) {
@@ -96,6 +144,34 @@ function App() {
   function selectPage(nextPage) {
     setPage(nextPage);
     setMenuOpen(false);
+  }
+
+  function handleAuthenticated(token, user) {
+    localStorage.setItem("smart-timetable-auth-token", token);
+    setAuthToken(token);
+    setCurrentUser(user);
+    setAuthChecked(true);
+  }
+
+  function handleLogout() {
+    localStorage.removeItem("smart-timetable-auth-token");
+    setAuthToken(null);
+    setCurrentUser(null);
+    setInstitutions([]);
+    setInstitutionId("");
+  }
+
+  if (!authChecked) {
+    return (
+      <main className="auth-loading">
+        <div className="auth-loader" />
+        <p>Loading your workspace...</p>
+      </main>
+    );
+  }
+
+  if (!currentUser) {
+    return <Auth onAuthenticated={handleAuthenticated} />;
   }
 
   return (
@@ -238,7 +314,14 @@ function App() {
             </p>
           </div>
 
-          <div className="avatar">A</div>
+          <div className="auth-user-actions">
+            <div className="avatar">
+              {currentUser.name?.charAt(0)?.toUpperCase() || "A"}
+            </div>
+            <button type="button" onClick={handleLogout}>
+              Sign out
+            </button>
+          </div>
         </header>
 
         <section className="panel institution-selector no-print">

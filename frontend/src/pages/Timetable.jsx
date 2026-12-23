@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { API } from "../api";
+import { API, authFetch } from "../api";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
 
@@ -39,7 +39,7 @@ export default function Timetable({ institutionId, institutionName }) {
         `${API}/lecturers?institution_id=${institutionId}`,
       ];
 
-      const responses = await Promise.all(urls.map((url) => fetch(url)));
+      const responses = await Promise.all(urls.map((url) => authFetch(url)));
 
       if (responses.some((response) => !response.ok)) {
         throw new Error("Could not load timetable information.");
@@ -85,7 +85,7 @@ export default function Timetable({ institutionId, institutionName }) {
     setMessage("");
 
     try {
-      const response = await fetch(`${API}/timetables/generate`, {
+      const response = await authFetch(`${API}/timetables/generate`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -126,7 +126,7 @@ export default function Timetable({ institutionId, institutionName }) {
     setMessage("");
 
     try {
-      const response = await fetch(`${API}/timetables/${editingEntry.id}`, {
+      const response = await authFetch(`${API}/timetables/${editingEntry.id}`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",
@@ -166,7 +166,7 @@ export default function Timetable({ institutionId, institutionName }) {
     setMessage("");
 
     try {
-      const response = await fetch(
+      const response = await authFetch(
         `${API}/timetables/${entry.id}?institution_id=${institutionId}`,
         { method: "DELETE" },
       );

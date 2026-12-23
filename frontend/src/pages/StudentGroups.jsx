@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { API } from "../api";
+import { API, authFetch } from "../api";
 
 function StudentGroups({ institutionId, selectedInstitutionType }) {
   const [groups, setGroups] = useState([]);
@@ -25,7 +25,7 @@ function StudentGroups({ institutionId, selectedInstitutionType }) {
   }, [message]);
 
   async function loadGroups() {
-    const response = await fetch(
+    const response = await authFetch(
       `${API}/student-groups?institution_id=${encodeURIComponent(institutionId)}`,
     );
 
@@ -49,7 +49,7 @@ function StudentGroups({ institutionId, selectedInstitutionType }) {
       setLoading(true);
 
       try {
-        const response = await fetch(
+        const response = await authFetch(
           `${API}/student-groups?institution_id=${encodeURIComponent(institutionId)}`,
         );
 
@@ -124,7 +124,7 @@ function StudentGroups({ institutionId, selectedInstitutionType }) {
     setSaving(true);
 
     try {
-      const response = await fetch(
+      const response = await authFetch(
         editingId
           ? `${API}/student-groups/${editingId}`
           : `${API}/student-groups`,
@@ -166,7 +166,7 @@ function StudentGroups({ institutionId, selectedInstitutionType }) {
     if (!window.confirm(`Delete ${group.name}?`)) return;
 
     try {
-      const response = await fetch(
+      const response = await authFetch(
         `${API}/student-groups/${group.id}?institution_id=${encodeURIComponent(institutionId)}`,
         {
           method: "DELETE",

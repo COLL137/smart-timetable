@@ -1,6 +1,6 @@
 ﻿import { useEffect, useState } from "react";
 
-import { API } from "../api";
+import { API, authFetch } from "../api";
 
 const emptyForm = {
   code: "",
@@ -44,10 +44,10 @@ function Courses({ institutionId }) {
 
       try {
         const [coursesResponse, lecturersResponse] = await Promise.all([
-          fetch(
+          authFetch(
             `${API}/courses?institution_id=${encodeURIComponent(institutionId)}`,
           ),
-          fetch(
+          authFetch(
             `${API}/lecturers?institution_id=${encodeURIComponent(institutionId)}`,
           ),
         ]);
@@ -113,7 +113,7 @@ function Courses({ institutionId }) {
   }
 
   async function refreshCourses() {
-    const response = await fetch(
+    const response = await authFetch(
       `${API}/courses?institution_id=${encodeURIComponent(institutionId)}`,
     );
 
@@ -149,7 +149,7 @@ function Courses({ institutionId }) {
 
       const isEditing = editingId !== null;
 
-      const response = await fetch(
+      const response = await authFetch(
         isEditing ? `${API}/courses/${editingId}` : `${API}/courses`,
         {
           method: isEditing ? "PUT" : "POST",
@@ -199,7 +199,7 @@ function Courses({ institutionId }) {
     setMessage("");
 
     try {
-      const response = await fetch(
+      const response = await authFetch(
         `${API}/courses/${course.id}?institution_id=${encodeURIComponent(institutionId)}`,
         {
           method: "DELETE",

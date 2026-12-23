@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { API } from "../api";
+import { API, authFetch } from "../api";
 
 export default function Dashboard({ institutionId }) {
   const [stats, setStats] = useState({
@@ -28,7 +28,7 @@ export default function Dashboard({ institutionId }) {
       }
 
       try {
-        const response = await fetch(
+        const response = await authFetch(
           `${API}/stats?institution_id=${institutionId}`,
         );
 

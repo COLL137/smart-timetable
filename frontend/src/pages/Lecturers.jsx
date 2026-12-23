@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { API } from "../api";
+import { API, authFetch } from "../api";
 
 const emptyForm = {
   name: "",
@@ -37,7 +37,7 @@ function Lecturers({ institutionId }) {
       setLoading(true);
 
       try {
-        const response = await fetch(
+        const response = await authFetch(
           `${API}/lecturers?institution_id=${encodeURIComponent(institutionId)}`,
         );
 
@@ -92,7 +92,7 @@ function Lecturers({ institutionId }) {
   }
 
   async function refreshLecturers() {
-    const response = await fetch(
+    const response = await authFetch(
       `${API}/lecturers?institution_id=${encodeURIComponent(institutionId)}`,
     );
 
@@ -117,7 +117,7 @@ function Lecturers({ institutionId }) {
     try {
       const isEditing = editingId !== null;
 
-      const response = await fetch(
+      const response = await authFetch(
         isEditing ? `${API}/lecturers/${editingId}` : `${API}/lecturers`,
         {
           method: isEditing ? "PUT" : "POST",
@@ -166,7 +166,7 @@ function Lecturers({ institutionId }) {
     setMessage("");
 
     try {
-      const response = await fetch(
+      const response = await authFetch(
         `${API}/lecturers/${lecturer.id}?institution_id=${encodeURIComponent(institutionId)}`,
         {
           method: "DELETE",

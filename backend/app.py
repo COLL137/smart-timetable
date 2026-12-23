@@ -1,8 +1,10 @@
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, g
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import event
 from pathlib import Path
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
+from werkzeug.security import check_password_hash, generate_password_hash
 import re
 import os
 
@@ -13,7 +15,11 @@ cors_origins = [
     for origin in os.environ.get("CORS_ORIGINS", "*").split(",")
     if origin.strip()
 ]
-CORS(app, resources={r"/api/*": {"origins": cors_origins}})
+CORS(
+    app,
+    resources={r"/api/*": {"origins": cors_origins}},
+    allow_headers=["Authorization", "Content-Type"],
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 database_uri = (
@@ -32,6 +38,13 @@ app.config["SQLALCHEMY_DATABASE_URI"] = database_uri
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
 db = SQLAlchemy(app)
+
+auth_serializer = URLSafeTimedSerializer(
+    os.environ.get("SMARTTIME_AUTH_SECRET")
+    or os.environ.get("SECRET_KEY")
+    or "smart-timetable-development-secret"
+)
+AUTH_TOKEN_MAX_AGE = 60 * 60 * 24 * 7
 
 # Enable SQLite foreign-key enforcement only for SQLite connections.
 if database_uri.startswith("sqlite"):
@@ -63,6 +76,20 @@ class Institution(db.Model):
         nullable=False,
     )
     is_active = db.Column(db.Boolean, nullable=False, default=True)
+
+
+class User(db.Model):
+    __tablename__ = "app_user"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(120), nullable=False)
+    email = db.Column(db.String(120), nullable=False, unique=True)
+    password_hash = db.Column(db.String(255), nullable=False)
+    created_at = db.Column(
+        db.DateTime,
+        server_default=db.func.current_timestamp(),
+        nullable=False,
+    )
 
 
 class Course(db.Model):
@@ -159,6 +186,135 @@ def get_institution_id():
         return int(raw_id)
     except (ValueError, TypeError):
         return -1
+
+
+def create_auth_token(user):
+    return auth_serializer.dumps({"user_id": user.id})
+
+
+def get_bearer_token():
+    authorization = request.headers.get("Authorization", "")
+    scheme, _, token = authorization.partition(" ")
+
+    if scheme.lower() != "bearer" or not token:
+        return None
+
+    return token
+
+
+@app.before_request
+def authenticate_api_request():
+    public_paths = {
+        "/api/health",
+        "/api/auth/register",
+        "/api/auth/login",
+    }
+
+    if request.method == "OPTIONS" or request.path not in public_paths and (
+        not request.path.startswith("/api/")
+    ):
+        return None
+
+    if request.path in public_paths:
+        return None
+
+    token = get_bearer_token()
+
+    if token is None:
+        return jsonify({"error": "Authentication is required."}), 401
+
+    try:
+        payload = auth_serializer.loads(token, max_age=AUTH_TOKEN_MAX_AGE)
+        user = db.session.get(User, payload.get("user_id"))
+    except (BadSignature, SignatureExpired, TypeError, ValueError):
+        return jsonify({"error": "Your session is invalid or has expired."}), 401
+
+    if user is None:
+        return jsonify({"error": "Your account could not be found."}), 401
+
+    g.current_user = user
+    return None
+
+
+def serialize_user(user):
+    return {
+        "id": user.id,
+        "name": user.name,
+        "email": user.email,
+    }
+
+
+@app.post("/api/auth/register")
+def register_user():
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name") or "").strip()
+    email = normalize_text(data.get("email"))
+    password = data.get("password")
+
+    if len(name) < 2:
+        return jsonify({"error": "A name with at least 2 characters is required."}), 400
+
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
+        return jsonify({"error": "Enter a valid email address."}), 400
+
+    if not isinstance(password, str) or len(password) < 8:
+        return jsonify({"error": "Password must be at least 8 characters."}), 400
+
+    if User.query.filter_by(email=email).first():
+        return jsonify({"error": "An account with this email already exists."}), 409
+
+    user = User(
+        name=name,
+        email=email,
+        password_hash=generate_password_hash(password),
+    )
+
+    try:
+        db.session.add(user)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("User registration failed")
+        return jsonify({"error": "Could not create your account."}), 500
+
+    return (
+        jsonify(
+            {
+                "message": "Account created successfully.",
+                "token": create_auth_token(user),
+                "user": serialize_user(user),
+            }
+        ),
+        201,
+    )
+
+
+@app.post("/api/auth/login")
+def login_user():
+    data = request.get_json(silent=True) or {}
+    email = normalize_text(data.get("email"))
+    password = data.get("password")
+
+    if not isinstance(password, str):
+        return jsonify({"error": "Email and password are required."}), 400
+
+    user = User.query.filter_by(email=email).first()
+
+    if user is None or not check_password_hash(user.password_hash, password):
+        return jsonify({"error": "Invalid email or password."}), 401
+
+    return jsonify(
+        {
+            "message": "Login successful.",
+            "token": create_auth_token(user),
+            "user": serialize_user(user),
+        }
+    )
+
+
+@app.get("/api/auth/me")
+def get_authenticated_user():
+    return jsonify({"user": serialize_user(g.current_user)})
 
 
 # =========================

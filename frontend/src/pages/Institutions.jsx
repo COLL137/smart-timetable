@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { API } from "../api";
+import { API, authFetch } from "../api";
 
 function Institutions() {
   const [institutions, setInstitutions] = useState([]);
@@ -16,7 +16,7 @@ function Institutions() {
 
     async function fetchInstitutions() {
       try {
-        const response = await fetch(`${API}/institutions`);
+        const response = await authFetch(`${API}/institutions`);
 
         if (!response.ok) {
           throw new Error("Unable to load institutions.");
@@ -46,7 +46,7 @@ function Institutions() {
   }, []);
 
   async function loadInstitutions() {
-    const response = await fetch(`${API}/institutions`);
+    const response = await authFetch(`${API}/institutions`);
 
     if (!response.ok) {
       throw new Error("Unable to refresh institutions.");
@@ -61,7 +61,7 @@ function Institutions() {
     setMessage("");
 
     try {
-      const response = await fetch(`${API}/institutions`, {
+      const response = await authFetch(`${API}/institutions`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
