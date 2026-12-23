@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: smart-timetable-api
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        value: https://smart-timetable.onrender.com
+
+  - type: web
+    name: smart-timetable
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_URL
+        value: https://smart-timetable-api.onrender.com/api
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

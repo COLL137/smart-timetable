@@ -1,0 +1,283 @@
+﻿import { useEffect, useState } from "react";
+
+import Courses from "./pages/Courses";
+import Lecturers from "./pages/Lecturers";
+import Venues from "./pages/Venues";
+import StudentGroups from "./pages/StudentGroups";
+import Institutions from "./pages/Institutions";
+import Timetable from "./pages/Timetable";
+import Dashboard from "./pages/Dashboard";
+import { API } from "./api";
+
+import "./App.css";
+
+function App() {
+  const [institutions, setInstitutions] = useState([]);
+
+  const [institutionId, setInstitutionId] = useState(() => {
+    return localStorage.getItem("smart-timetable-institution") || "";
+  });
+
+  const [institutionStatus, setInstitutionStatus] = useState(
+    "Loading institutions...",
+  );
+
+  const [page, setPage] = useState(() => {
+    return localStorage.getItem("smart-timetable-page") || "dashboard";
+  });
+
+  useEffect(() => {
+    localStorage.setItem("smart-timetable-page", page);
+  }, [page]);
+
+  useEffect(() => {
+    let ignore = false;
+
+    async function fetchInstitutions() {
+      try {
+        const response = await fetch(`${API}/institutions`);
+
+        if (!response.ok) {
+          throw new Error("Could not load institutions.");
+        }
+
+        const data = await response.json();
+
+        if (ignore) return;
+
+        setInstitutions(data);
+
+        const savedId = localStorage.getItem("smart-timetable-institution");
+
+        const savedInstitutionExists = data.some(
+          (institution) => String(institution.id) === savedId,
+        );
+
+        if (savedInstitutionExists) {
+          setInstitutionId(savedId);
+        } else if (data.length > 0) {
+          setInstitutionId(String(data[0].id));
+        } else {
+          setInstitutionId("");
+        }
+
+        setInstitutionStatus(
+          data.length > 0
+            ? "Institutions loaded"
+            : "No institutions registered",
+        );
+      } catch {
+        if (!ignore) {
+          setInstitutionStatus("Could not load institutions");
+        }
+      }
+    }
+
+    fetchInstitutions();
+
+    return () => {
+      ignore = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (institutionId) {
+      localStorage.setItem("smart-timetable-institution", institutionId);
+    } else {
+      localStorage.removeItem("smart-timetable-institution");
+    }
+  }, [institutionId]);
+
+  const selectedInstitution = institutions.find(
+    (institution) => String(institution.id) === institutionId,
+  );
+
+  return (
+    <div className="app">
+      <aside className="sidebar">
+        <h2>
+          Smart<span>Time</span>
+        </h2>
+
+        <p className="menu-label">MAIN MENU</p>
+
+        <nav>
+          <a
+            href="#dashboard"
+            className={page === "dashboard" ? "active" : ""}
+            onClick={(event) => {
+              event.preventDefault();
+              setPage("dashboard");
+            }}
+          >
+            Dashboard
+          </a>
+
+          <a
+            href="#institutions"
+            className={page === "institutions" ? "active" : ""}
+            onClick={(event) => {
+              event.preventDefault();
+              setPage("institutions");
+            }}
+          >
+            Institutions
+          </a>
+
+          <a
+            href="#courses"
+            className={page === "courses" ? "active" : ""}
+            onClick={(event) => {
+              event.preventDefault();
+              setPage("courses");
+            }}
+          >
+            Courses
+          </a>
+
+          <a
+            href="#lecturers"
+            className={page === "lecturers" ? "active" : ""}
+            onClick={(event) => {
+              event.preventDefault();
+              setPage("lecturers");
+            }}
+          >
+            Lecturers
+          </a>
+
+          <a
+            href="#venues"
+            className={page === "venues" ? "active" : ""}
+            onClick={(event) => {
+              event.preventDefault();
+              setPage("venues");
+            }}
+          >
+            Venues
+          </a>
+
+          <a
+            href="#student-groups"
+            className={page === "student-groups" ? "active" : ""}
+            onClick={(event) => {
+              event.preventDefault();
+              setPage("student-groups");
+            }}
+          >
+            Student Groups
+          </a>
+
+          <a
+            href="#timetable"
+            className={page === "timetable" ? "active" : ""}
+            onClick={(event) => {
+              event.preventDefault();
+              setPage("timetable");
+            }}
+          >
+            Timetables
+          </a>
+        </nav>
+
+        <p className="sidebar-footer">DCOT 205 Project</p>
+      </aside>
+
+      <main className="main" id={page}>
+        <header className="topbar">
+          <div>
+            <p className="eyebrow">SMARTTIME MANAGEMENT</p>
+
+            <h1>
+              {page === "dashboard"
+                ? "Dashboard"
+                : page === "institutions"
+                  ? "Institutions"
+                  : page === "courses"
+                    ? "Courses"
+                    : page === "lecturers"
+                      ? "Lecturers"
+                      : page === "venues"
+                        ? "Venues"
+                        : page === "student-groups"
+                          ? "Student Groups"
+                          : "Timetables"}
+            </h1>
+
+            <p>
+              {selectedInstitution
+                ? selectedInstitution.name
+                : "Select an institution to continue."}
+            </p>
+          </div>
+
+          <div className="avatar">A</div>
+        </header>
+
+        <section className="panel institution-selector no-print">
+          <label htmlFor="institution-select">
+            <strong>Current Institution</strong>
+          </label>
+
+          <select
+            id="institution-select"
+            value={institutionId}
+            onChange={(event) => setInstitutionId(event.target.value)}
+            disabled={institutions.length === 0}
+          >
+            {institutions.length === 0 && (
+              <option value="">No institutions available</option>
+            )}
+
+            {institutions.map((institution) => (
+              <option key={institution.id} value={String(institution.id)}>
+                {institution.name} (
+                {institution.institution_type === "school"
+                  ? "Secondary School"
+                  : "University"}
+                )
+              </option>
+            ))}
+          </select>
+
+          <p className="muted">{institutionStatus}</p>
+        </section>
+
+        {page === "institutions" ? (
+          <Institutions />
+        ) : page === "courses" ? (
+          <Courses key={institutionId} institutionId={institutionId} />
+        ) : page === "lecturers" ? (
+          <Lecturers key={institutionId} institutionId={institutionId} />
+        ) : page === "venues" ? (
+          <Venues key={institutionId} institutionId={institutionId} />
+        ) : page === "student-groups" ? (
+          <StudentGroups key={institutionId}
+            institutionId={institutionId}
+            selectedInstitutionType={
+              institutions.find(
+                (institution) =>
+                  String(institution.id) === String(institutionId),
+              )?.institution_type
+            }
+          />
+        ) : page === "timetable" ? (
+          <Timetable key={institutionId}
+            institutionId={institutionId}
+            institutionName={
+              institutions.find(
+                (institution) =>
+                  String(institution.id) === String(institutionId),
+              )?.name || "Institution"
+            }
+          />
+        ) : (
+          <Dashboard key={institutionId} institutionId={institutionId} />
+        )}
+      </main>
+    </div>
+  );
+}
+
+export default App;
+
