@@ -12,7 +12,7 @@ services:
       - key: DATABASE_URL
         sync: false
       - key: CORS_ORIGINS
-        value: https://smart-timetable.onrender.com
+        value: https://smart-timetable-kyd4.onrender.com
 
   - type: web
     name: smart-timetable
@@ -22,7 +22,7 @@ services:
     staticPublishPath: dist
     envVars:
       - key: VITE_API_URL
-        value: https://smart-timetable-api.onrender.com/api
+        value: https://smart-timetable-api-bllt.onrender.com/api
     routes:
       - type: rewrite
         source: /*

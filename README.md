@@ -32,7 +32,7 @@ to a deployed API URL when building for another environment.
 4. When prompted, set `DATABASE_URL` to the Supabase connection string.
 5. Apply the `render.yaml` blueprint.
 6. Wait for the API and static frontend to finish deploying.
-7. Open `https://smart-timetable.onrender.com`.
+7. Open `https://smart-timetable-kyd4.onrender.com`.
 
 The blueprint uses Supabase PostgreSQL for persistent data. Use the Supabase
 pooler connection string when available. The API allows requests from the
