@@ -311,8 +311,6 @@ function App() {
             Timetables
           </a>
         </nav>
-
-        <p className="sidebar-footer">DCOT 205 Project</p>
       </aside>
 
       {menuOpen && (
