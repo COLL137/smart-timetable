@@ -16,7 +16,6 @@ services:
 
   - type: web
     name: smart-timetable
-    plan: free
     runtime: static
     rootDir: frontend
     buildCommand: npm ci && npm run build
