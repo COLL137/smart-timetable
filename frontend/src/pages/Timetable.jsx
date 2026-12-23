@@ -371,7 +371,7 @@ export default function Timetable({ institutionId, institutionName }) {
         </form>
       )}
 
-      {!error && entries.length === 0 ? (
+      {entries.length === 0 ? (
         <p>No timetable entries yet. Click Generate Timetable to create one.</p>
       ) : (
         <>
