@@ -311,8 +311,6 @@ function App() {
             Timetables
           </a>
         </nav>
-
-        <p className="sidebar-footer">DCOT 205 Project</p>
       </aside>
 
       {menuOpen && (
@@ -345,22 +343,22 @@ function App() {
               {page === "calendar"
                 ? "Academic Calendar"
                 : page === "import-export"
-                ? "Import / Export"
-                : page === "setup"
-                ? "Setup Wizard"
-                : page === "dashboard"
-                ? "Dashboard"
-                : page === "institutions"
-                  ? "Institutions"
-                  : page === "courses"
-                    ? "Courses"
-                    : page === "lecturers"
-                      ? "Lecturers"
-                      : page === "venues"
-                        ? "Venues"
-                        : page === "student-groups"
-                          ? "Student Groups"
-                          : "Timetables"}
+                  ? "Import / Export"
+                  : page === "setup"
+                    ? "Setup Wizard"
+                    : page === "dashboard"
+                      ? "Dashboard"
+                      : page === "institutions"
+                        ? "Institutions"
+                        : page === "courses"
+                          ? "Courses"
+                          : page === "lecturers"
+                            ? "Lecturers"
+                            : page === "venues"
+                              ? "Venues"
+                              : page === "student-groups"
+                                ? "Student Groups"
+                                : "Timetables"}
             </h1>
 
             <p>
@@ -428,7 +426,8 @@ function App() {
         ) : page === "venues" ? (
           <Venues key={institutionId} institutionId={institutionId} />
         ) : page === "student-groups" ? (
-          <StudentGroups key={institutionId}
+          <StudentGroups
+            key={institutionId}
             institutionId={institutionId}
             selectedInstitutionType={
               institutions.find(
@@ -438,7 +437,8 @@ function App() {
             }
           />
         ) : page === "timetable" ? (
-          <Timetable key={institutionId}
+          <Timetable
+            key={institutionId}
             institutionId={institutionId}
             institutionName={
               institutions.find(
@@ -456,4 +456,3 @@ function App() {
 }
 
 export default App;
-
