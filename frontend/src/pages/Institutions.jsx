@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { API, authFetch } from "../api";
 
-function Institutions() {
+function Institutions({ onInstitutionsChanged }) {
   const [institutions, setInstitutions] = useState([]);
   const [name, setName] = useState("");
   const [institutionType, setInstitutionType] = useState("university");
@@ -89,6 +89,7 @@ function Institutions() {
 
       try {
         await loadInstitutions();
+        onInstitutionsChanged?.();
         setMessage("Institution added successfully.");
       } catch {
         setMessage(
@@ -115,6 +116,7 @@ function Institutions() {
       }
 
       await loadInstitutions();
+      onInstitutionsChanged?.();
       setMessage(data.message || "Institution claimed successfully.");
     } catch (err) {
       setMessage(err.message || "Could not claim institution.");

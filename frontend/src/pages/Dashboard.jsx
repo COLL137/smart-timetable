@@ -34,6 +34,11 @@ export default function Dashboard({ institutionId }) {
         );
 
         if (!response.ok) {
+          if (response.status === 403) {
+            setApiStatus("Institution access required");
+            return;
+          }
+
           throw new Error("Unable to load statistics");
         }
 

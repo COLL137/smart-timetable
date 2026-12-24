@@ -102,14 +102,17 @@ function App() {
 
         const savedId = localStorage.getItem("smart-timetable-institution");
 
-        const savedInstitutionExists = data.some(
+        const accessibleInstitutions = data.filter(
+          (institution) => institution.role && !institution.claimable,
+        );
+        const savedInstitutionExists = accessibleInstitutions.some(
           (institution) => String(institution.id) === savedId,
         );
 
         if (savedInstitutionExists) {
           setInstitutionId(savedId);
-        } else if (data.length > 0) {
-          setInstitutionId(String(data[0].id));
+        } else if (accessibleInstitutions.length > 0) {
+          setInstitutionId(String(accessibleInstitutions[0].id));
         } else {
           setInstitutionId("");
         }
@@ -131,7 +134,7 @@ function App() {
     return () => {
       ignore = true;
     };
-  }, [authToken]);
+  }, [authToken, institutionRefreshKey]);
 
   useEffect(() => {
     if (institutionId) {
@@ -143,7 +146,11 @@ function App() {
 
   const selectedInstitution = institutions.find(
     (institution) => String(institution.id) === institutionId,
-  );
+  )?.role
+    ? institutions.find(
+        (institution) => String(institution.id) === institutionId,
+      )
+    : null;
 
   function selectPage(nextPage) {
     setPage(nextPage);
@@ -409,7 +416,11 @@ function App() {
         ) : page === "setup" ? (
           <SetupWizard onComplete={handleWizardComplete} />
         ) : page === "institutions" ? (
-          <Institutions />
+          <Institutions
+            onInstitutionsChanged={() =>
+              setInstitutionRefreshKey((key) => key + 1)
+            }
+          />
         ) : page === "courses" ? (
           <Courses key={institutionId} institutionId={institutionId} />
         ) : page === "lecturers" ? (
