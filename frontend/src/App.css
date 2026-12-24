@@ -1036,6 +1036,11 @@ td {
     transform: translateX(0);
   }
 
+  .sidebar-footer {
+    position: static;
+    margin: 28px 10px 0;
+  }
+
   .sidebar-backdrop {
     position: fixed;
     inset: 0;
