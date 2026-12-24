@@ -11,6 +11,7 @@ export default function Dashboard({ institutionId }) {
   });
 
   const [apiStatus, setApiStatus] = useState("Checking...");
+  const [analytics, setAnalytics] = useState(null);
 
   useEffect(() => {
     let ignore = false;
@@ -29,7 +30,7 @@ export default function Dashboard({ institutionId }) {
 
       try {
         const response = await authFetch(
-          `${API}/stats?institution_id=${institutionId}`,
+          `${API}/dashboard/analytics?institution_id=${institutionId}`,
         );
 
         if (!response.ok) {
@@ -39,7 +40,8 @@ export default function Dashboard({ institutionId }) {
         const data = await response.json();
 
         if (!ignore) {
-          setStats(data);
+          setStats(data.summary);
+          setAnalytics(data);
           setApiStatus("Connected");
         }
       } catch {
@@ -97,6 +99,90 @@ export default function Dashboard({ institutionId }) {
           Dashboard statistics are retrieved from the backend.
         </p>
       </section>
+
+      {analytics && (
+        <section className="analytics-grid">
+          <article className="panel completion-card">
+            <div className="section-heading">
+              <div>
+                <h3>Scheduling completion</h3>
+                <p>
+                  {analytics.summary.scheduled_assignments} of{" "}
+                  {analytics.summary.required_assignments} assignments placed
+                </p>
+              </div>
+              <strong>{analytics.summary.completion_percent}%</strong>
+            </div>
+            <div className="progress-track">
+              <span
+                style={{
+                  width: `${analytics.summary.completion_percent}%`,
+                }}
+              />
+            </div>
+          </article>
+
+          <article className="panel">
+            <h3>Weekly load</h3>
+            <div className="analytics-bars">
+              {Object.entries(analytics.day_load).map(([day, value]) => (
+                <div key={day}>
+                  <span>{day.slice(0, 3)}</span>
+                  <div>
+                    <i style={{ height: `${Math.max(value * 18, 5)}px` }} />
+                  </div>
+                  <strong>{value}</strong>
+                </div>
+              ))}
+            </div>
+          </article>
+
+          <article className="panel">
+            <h3>Venue utilization</h3>
+            <div className="analytics-list">
+              {Object.entries(analytics.venue_load).map(([name, value]) => (
+                <div key={name}>
+                  <span>{name}</span>
+                  <strong>{value} lectures</strong>
+                </div>
+              ))}
+              {Object.keys(analytics.venue_load).length === 0 && (
+                <p className="muted">No venues registered.</p>
+              )}
+            </div>
+          </article>
+
+          <article className="panel">
+            <h3>Lecturer workload</h3>
+            <div className="analytics-list">
+              {Object.entries(analytics.lecturer_load).map(([name, value]) => (
+                <div key={name}>
+                  <span>{name}</span>
+                  <strong>{value} lectures</strong>
+                </div>
+              ))}
+              {Object.keys(analytics.lecturer_load).length === 0 && (
+                <p className="muted">No lecturers registered.</p>
+              )}
+            </div>
+          </article>
+
+          <article className="panel recent-versions">
+            <h3>Recent timetable versions</h3>
+            {analytics.recent_versions.map((version) => (
+              <div key={version.id}>
+                <span>{version.name}</span>
+                <strong>
+                  {version.status} · {version.entry_count} entries
+                </strong>
+              </div>
+            ))}
+            {analytics.recent_versions.length === 0 && (
+              <p className="muted">No timetable versions saved yet.</p>
+            )}
+          </article>
+        </section>
+      )}
 
       <footer>SmartTime · DCOT 205 Academic Project</footer>
     </>

@@ -314,7 +314,7 @@ function Courses({ institutionId }) {
 
                   {lecturers.map((lecturer) => (
                     <option key={lecturer.id} value={lecturer.id}>
-                      {lecturer.name} â€” {lecturer.department}
+                      {lecturer.name} - {lecturer.department}
                     </option>
                   ))}
                 </select>
@@ -405,5 +405,3 @@ function Courses({ institutionId }) {
 }
 
 export default Courses;
-
-

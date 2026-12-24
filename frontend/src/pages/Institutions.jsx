@@ -10,6 +10,10 @@ function Institutions() {
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
+  const [managedInstitutionId, setManagedInstitutionId] = useState(null);
+  const [members, setMembers] = useState([]);
+  const [memberEmail, setMemberEmail] = useState("");
+  const [memberRole, setMemberRole] = useState("scheduler");
 
   useEffect(() => {
     let ignore = false;
@@ -96,6 +100,126 @@ function Institutions() {
     }
   }
 
+  async function claimInstitution(institutionId) {
+    setMessage("");
+
+    try {
+      const response = await authFetch(
+        `${API}/institutions/${institutionId}/claim`,
+        { method: "POST" },
+      );
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Could not claim institution.");
+      }
+
+      await loadInstitutions();
+      setMessage(data.message || "Institution claimed successfully.");
+    } catch (err) {
+      setMessage(err.message || "Could not claim institution.");
+    }
+  }
+
+  async function loadMembers(institutionId) {
+    const response = await authFetch(
+      `${API}/institutions/${institutionId}/members`,
+    );
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error || "Could not load members.");
+    }
+
+    setMembers(data);
+  }
+
+  async function manageMembers(institutionId) {
+    setManagedInstitutionId(institutionId);
+    setMessage("");
+
+    try {
+      await loadMembers(institutionId);
+    } catch (err) {
+      setMessage(err.message || "Could not load members.");
+    }
+  }
+
+  async function addMember(event) {
+    event.preventDefault();
+
+    if (!managedInstitutionId) return;
+
+    try {
+      const response = await authFetch(
+        `${API}/institutions/${managedInstitutionId}/members`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: memberEmail.trim(),
+            role: memberRole,
+          }),
+        },
+      );
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Could not add member.");
+      }
+
+      setMemberEmail("");
+      setMessage(data.message);
+      await loadMembers(managedInstitutionId);
+    } catch (err) {
+      setMessage(err.message || "Could not add member.");
+    }
+  }
+
+  async function updateMemberRole(userId, role) {
+    try {
+      const response = await authFetch(
+        `${API}/institutions/${managedInstitutionId}/members/${userId}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ role }),
+        },
+      );
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Could not update role.");
+      }
+
+      setMessage(data.message);
+      await loadMembers(managedInstitutionId);
+    } catch (err) {
+      setMessage(err.message || "Could not update role.");
+    }
+  }
+
+  async function removeMember(userId) {
+    if (!window.confirm("Remove this member from the institution?")) return;
+
+    try {
+      const response = await authFetch(
+        `${API}/institutions/${managedInstitutionId}/members/${userId}`,
+        { method: "DELETE" },
+      );
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Could not remove member.");
+      }
+
+      setMessage(data.message);
+      await loadMembers(managedInstitutionId);
+    } catch (err) {
+      setMessage(err.message || "Could not remove member.");
+    }
+  }
+
   return (
     <section className="panel">
       <h2>Institutions</h2>
@@ -161,6 +285,7 @@ function Institutions() {
               <th>Type</th>
               <th>Location</th>
               <th>Email</th>
+              <th>Access</th>
             </tr>
           </thead>
 
@@ -171,23 +296,122 @@ function Institutions() {
                 <td>{institution.institution_type}</td>
                 <td>{institution.location || "—"}</td>
                 <td>{institution.email || "—"}</td>
+                <td>
+                  {institution.claimable ? (
+                    <button
+                      type="button"
+                      onClick={() => claimInstitution(institution.id)}
+                    >
+                      Claim
+                    </button>
+                  ) : institution.role === "owner" ||
+                    institution.role === "admin" ? (
+                    <button
+                      type="button"
+                      onClick={() => manageMembers(institution.id)}
+                    >
+                      Manage members
+                    </button>
+                  ) : (
+                    institution.role
+                  )}
+                </td>
               </tr>
             ))}
 
             {!loading && institutions.length === 0 && (
               <tr>
-                <td colSpan="4">No institutions found.</td>
+                <td colSpan="5">No institutions found.</td>
               </tr>
             )}
 
             {loading && (
               <tr>
-                <td colSpan="4">Loading institutions...</td>
+                <td colSpan="5">Loading institutions...</td>
               </tr>
             )}
           </tbody>
         </table>
       </div>
+
+      {managedInstitutionId && (
+        <div className="member-management">
+          <h3>Institution members</h3>
+
+          <form className="course-form" onSubmit={addMember}>
+            <label>
+              Account email
+              <input
+                type="email"
+                value={memberEmail}
+                onChange={(event) => setMemberEmail(event.target.value)}
+                required
+              />
+            </label>
+
+            <label>
+              Role
+              <select
+                value={memberRole}
+                onChange={(event) => setMemberRole(event.target.value)}
+              >
+                <option value="scheduler">Scheduler</option>
+                <option value="admin">Admin</option>
+                <option value="viewer">Viewer</option>
+              </select>
+            </label>
+
+            <button type="submit">Add member</button>
+          </form>
+
+          <div className="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Email</th>
+                  <th>Role</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {members.map((member) => (
+                  <tr key={member.id}>
+                    <td>{member.name}</td>
+                    <td>{member.email}</td>
+                    <td>
+                      {member.role === "owner" ? (
+                        "Owner"
+                      ) : (
+                        <select
+                          value={member.role}
+                          onChange={(event) =>
+                            updateMemberRole(member.id, event.target.value)
+                          }
+                        >
+                          <option value="admin">Admin</option>
+                          <option value="scheduler">Scheduler</option>
+                          <option value="viewer">Viewer</option>
+                        </select>
+                      )}
+                    </td>
+                    <td>
+                      {member.role !== "owner" && (
+                        <button
+                          type="button"
+                          onClick={() => removeMember(member.id)}
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -1,10 +1,15 @@
-from flask import Flask, jsonify, request, g
+from flask import Flask, jsonify, request, g, send_file
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
+from flask_migrate import Migrate
 from sqlalchemy import event
 from pathlib import Path
+from datetime import date
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from werkzeug.security import check_password_hash, generate_password_hash
+from openpyxl import Workbook, load_workbook
+from io import BytesIO, StringIO
+import csv
 import re
 import os
 
@@ -38,6 +43,7 @@ app.config["SQLALCHEMY_DATABASE_URI"] = database_uri
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
 db = SQLAlchemy(app)
+migrate = Migrate(app, db)
 
 auth_serializer = URLSafeTimedSerializer(
     os.environ.get("SMARTTIME_AUTH_SECRET")
@@ -66,6 +72,7 @@ class Institution(db.Model):
     __tablename__ = "institution"
 
     id = db.Column(db.Integer, primary_key=True)
+    owner_id = db.Column(db.Integer, db.ForeignKey("app_user.id"), nullable=True)
     name = db.Column(db.String(150), nullable=False)
     institution_type = db.Column(db.String(20), nullable=False)
     location = db.Column(db.String(150))
@@ -76,6 +83,61 @@ class Institution(db.Model):
         nullable=False,
     )
     is_active = db.Column(db.Boolean, nullable=False, default=True)
+
+
+class InstitutionSetting(db.Model):
+    __tablename__ = "institution_setting"
+
+    id = db.Column(db.Integer, primary_key=True)
+    institution_id = db.Column(
+        db.Integer,
+        db.ForeignKey("institution.id"),
+        nullable=False,
+        unique=True,
+    )
+    timezone = db.Column(db.String(60), nullable=False, default="Africa/Lagos")
+    school_days = db.Column(db.JSON, nullable=False, default=list)
+    day_start = db.Column(db.String(5), nullable=False, default="08:00")
+    day_end = db.Column(db.String(5), nullable=False, default="18:00")
+    period_minutes = db.Column(db.Integer, nullable=False, default=60)
+    break_rules = db.Column(db.JSON, nullable=False, default=list)
+    scheduling_rules = db.Column(db.JSON, nullable=False, default=dict)
+    created_at = db.Column(
+        db.DateTime,
+        server_default=db.func.current_timestamp(),
+        nullable=False,
+    )
+    updated_at = db.Column(
+        db.DateTime,
+        server_default=db.func.current_timestamp(),
+        onupdate=db.func.current_timestamp(),
+        nullable=False,
+    )
+
+
+class AcademicCalendar(db.Model):
+    __tablename__ = "academic_calendar"
+
+    id = db.Column(db.Integer, primary_key=True)
+    institution_id = db.Column(
+        db.Integer,
+        db.ForeignKey("institution.id"),
+        nullable=False,
+        unique=True,
+    )
+    semester_name = db.Column(db.String(120), nullable=False, default="Semester")
+    semester_start = db.Column(db.Date, nullable=True)
+    semester_end = db.Column(db.Date, nullable=True)
+    working_days = db.Column(db.JSON, nullable=False, default=list)
+    holidays = db.Column(db.JSON, nullable=False, default=list)
+    exam_periods = db.Column(db.JSON, nullable=False, default=list)
+    restrictions = db.Column(db.JSON, nullable=False, default=dict)
+    updated_at = db.Column(
+        db.DateTime,
+        server_default=db.func.current_timestamp(),
+        onupdate=db.func.current_timestamp(),
+        nullable=False,
+    )
 
 
 class User(db.Model):
@@ -89,6 +151,30 @@ class User(db.Model):
         db.DateTime,
         server_default=db.func.current_timestamp(),
         nullable=False,
+    )
+
+
+class InstitutionMember(db.Model):
+    __tablename__ = "institution_member"
+
+    id = db.Column(db.Integer, primary_key=True)
+    institution_id = db.Column(
+        db.Integer, db.ForeignKey("institution.id"), nullable=False
+    )
+    user_id = db.Column(db.Integer, db.ForeignKey("app_user.id"), nullable=False)
+    role = db.Column(db.String(20), nullable=False, default="viewer")
+    created_at = db.Column(
+        db.DateTime,
+        server_default=db.func.current_timestamp(),
+        nullable=False,
+    )
+
+    __table_args__ = (
+        db.UniqueConstraint(
+            "institution_id",
+            "user_id",
+            name="uq_institution_member",
+        ),
     )
 
 
@@ -158,6 +244,55 @@ class TimetableEntry(db.Model):
     end_time = db.Column(db.String(5), nullable=False)
 
 
+class TimetableVersion(db.Model):
+    __tablename__ = "timetable_version"
+
+    id = db.Column(db.Integer, primary_key=True)
+    institution_id = db.Column(
+        db.Integer,
+        db.ForeignKey("institution.id"),
+        nullable=False,
+    )
+    name = db.Column(db.String(120), nullable=False)
+    status = db.Column(db.String(20), nullable=False, default="draft")
+    source = db.Column(db.String(20), nullable=False, default="manual")
+    created_by = db.Column(db.Integer, db.ForeignKey("app_user.id"), nullable=True)
+    created_at = db.Column(
+        db.DateTime,
+        server_default=db.func.current_timestamp(),
+        nullable=False,
+    )
+    published_at = db.Column(db.DateTime, nullable=True)
+    notes = db.Column(db.String(500), nullable=True)
+
+
+class TimetableVersionEntry(db.Model):
+    __tablename__ = "timetable_version_entry"
+
+    id = db.Column(db.Integer, primary_key=True)
+    version_id = db.Column(
+        db.Integer,
+        db.ForeignKey("timetable_version.id"),
+        nullable=False,
+    )
+    institution_id = db.Column(
+        db.Integer,
+        db.ForeignKey("institution.id"),
+        nullable=False,
+    )
+    course_id = db.Column(db.Integer, db.ForeignKey("course.id"), nullable=False)
+    group_id = db.Column(
+        db.Integer,
+        db.ForeignKey("student_group.id"),
+        nullable=False,
+    )
+    lecturer_id = db.Column(db.Integer, db.ForeignKey("lecturer.id"), nullable=True)
+    venue_id = db.Column(db.Integer, db.ForeignKey("classroom.id"), nullable=True)
+    day = db.Column(db.String(15), nullable=False)
+    start_time = db.Column(db.String(5), nullable=False)
+    end_time = db.Column(db.String(5), nullable=False)
+
+
 # =========================
 # HELPER FUNCTIONS
 # =========================
@@ -170,6 +305,26 @@ def normalize_text(value):
 def normalize_level(value):
     text = normalize_text(value)
     return re.sub(r"\s*level$", "", text)
+
+
+def valid_time(value):
+    return (
+        isinstance(value, str)
+        and len(value) == 5
+        and value[2] == ":"
+        and value[:2].isdigit()
+        and value[3:].isdigit()
+        and 0 <= int(value[:2]) <= 23
+        and 0 <= int(value[3:]) <= 59
+    )
+
+
+def time_to_minutes(value):
+    return int(value[:2]) * 60 + int(value[3:])
+
+
+def format_minutes(value):
+    return f"{value // 60:02d}:{value % 60:02d}"
 
 
 def times_overlap(start_a, end_a, start_b, end_b):
@@ -200,6 +355,75 @@ def get_bearer_token():
         return None
 
     return token
+
+
+def get_request_institution_id():
+    raw_id = request.args.get("institution_id")
+
+    if raw_id is None:
+        data = request.get_json(silent=True) or {}
+        raw_id = data.get("institution_id")
+
+    if raw_id is None:
+        raw_id = request.form.get("institution_id")
+
+    if raw_id in ("", None):
+        return None
+
+    try:
+        return int(raw_id)
+    except (ValueError, TypeError):
+        return -1
+
+
+def get_institution_role(institution_id, user=None):
+    user = user or g.current_user
+    institution = db.session.get(Institution, institution_id)
+
+    if institution is None:
+        return None
+
+    if institution.owner_id == user.id:
+        return "owner"
+
+    member = InstitutionMember.query.filter_by(
+        institution_id=institution_id,
+        user_id=user.id,
+    ).first()
+
+    return member.role if member else None
+
+
+def require_institution_access(institution_id, write=False):
+    role = get_institution_role(institution_id)
+
+    if role is None:
+        return (
+            jsonify({"error": "You do not have access to this institution."}),
+            403,
+        )
+
+    if write and role == "viewer":
+        return (
+            jsonify({"error": "Your role does not allow changes to this institution."}),
+            403,
+        )
+
+    g.institution_role = role
+    return None
+
+
+def require_admin_role(institution_id):
+    role = get_institution_role(institution_id)
+
+    if role not in ("owner", "admin"):
+        return (
+            jsonify({"error": "Only institution owners and admins can manage members."}),
+            403,
+        )
+
+    g.institution_role = role
+    return None
 
 
 @app.before_request
@@ -233,6 +457,30 @@ def authenticate_api_request():
         return jsonify({"error": "Your account could not be found."}), 401
 
     g.current_user = user
+
+    if request.path == "/api/auth/me":
+        return None
+
+    if request.path in (
+        "/api/institutions",
+        "/api/institutions/",
+    ) and request.method in ("GET", "POST"):
+        return None
+
+    institution_id = get_request_institution_id()
+
+    if institution_id is not None:
+        if institution_id < 1:
+            return jsonify({"error": "A valid institution_id is required."}), 400
+
+        access_error = require_institution_access(
+            institution_id,
+            write=request.method in ("POST", "PUT", "PATCH", "DELETE"),
+        )
+
+        if access_error:
+            return access_error
+
     return None
 
 
@@ -353,6 +601,109 @@ def get_stats():
             "lecturers": lecturers,
             "venues": venues,
             "timetables": timetables,
+        }
+    )
+
+
+@app.get("/api/dashboard/analytics")
+def get_dashboard_analytics():
+    institution_id = get_institution_id()
+
+    if institution_id is None or institution_id < 1:
+        return jsonify({"error": "A valid institution_id is required."}), 400
+
+    institution = db.session.get(Institution, institution_id)
+
+    if institution is None:
+        return jsonify({"error": "Institution not found."}), 404
+
+    courses = Course.query.filter_by(institution_id=institution_id).all()
+    groups = StudentGroup.query.filter_by(institution_id=institution_id).all()
+    venues = Venue.query.filter_by(institution_id=institution_id).all()
+    lecturers = Lecturer.query.filter_by(institution_id=institution_id).all()
+    entries = TimetableEntry.query.filter_by(
+        institution_id=institution_id
+    ).all()
+    versions = (
+        TimetableVersion.query.filter_by(institution_id=institution_id)
+        .order_by(TimetableVersion.created_at.desc())
+        .limit(5)
+        .all()
+    )
+
+    required_assignments = 0
+
+    for group in groups:
+        if group.institution_type != institution.institution_type:
+            continue
+
+        for course in courses:
+            if normalize_level(course.level) != normalize_level(group.level):
+                continue
+
+            if (
+                institution.institution_type == "university"
+                and normalize_text(course.department)
+                != normalize_text(group.department)
+            ):
+                continue
+
+            required_assignments += 1
+
+    scheduled_assignments = {
+        (entry.course_id, entry.group_id) for entry in entries
+    }
+    completion_percent = (
+        round(len(scheduled_assignments) / required_assignments * 100, 1)
+        if required_assignments
+        else 0
+    )
+
+    day_load = {
+        day: sum(1 for entry in entries if entry.day == day)
+        for day in (
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+        )
+    }
+    venue_load = {
+        venue.name: sum(1 for entry in entries if entry.venue_id == venue.id)
+        for venue in venues
+    }
+    lecturer_load = {
+        lecturer.name: sum(
+            1 for entry in entries if entry.lecturer_id == lecturer.id
+        )
+        for lecturer in lecturers
+    }
+
+    day_values = list(day_load.values())
+    balanced = (
+        max(day_values, default=0) - min(day_values, default=0) <= 1
+    )
+
+    return jsonify(
+        {
+            "summary": {
+                "courses": len(courses),
+                "groups": len(groups),
+                "venues": len(venues),
+                "lecturers": len(lecturers),
+                "entries": len(entries),
+                "required_assignments": required_assignments,
+                "scheduled_assignments": len(scheduled_assignments),
+                "completion_percent": completion_percent,
+            },
+            "day_load": day_load,
+            "venue_load": venue_load,
+            "lecturer_load": lecturer_load,
+            "balanced": balanced,
+            "recent_versions": [
+                serialize_timetable_version(version) for version in versions
+            ],
         }
     )
 
@@ -1189,21 +1540,49 @@ def delete_student_group(group_id):
 @app.get("/api/institutions")
 def get_institutions():
     institutions = Institution.query.order_by(Institution.name).all()
+    visible = []
 
-    return jsonify(
-        [
-            {
-                "id": i.id,
-                "name": i.name,
-                "institution_type": i.institution_type,
-                "location": i.location,
-                "email": i.email,
-                "created_at": i.created_at.isoformat() if i.created_at else None,
-                "is_active": i.is_active,
-            }
-            for i in institutions
-        ]
-    )
+    for institution in institutions:
+        role = get_institution_role(institution.id)
+
+        if role:
+            visible.append(
+                {
+                    "id": institution.id,
+                    "name": institution.name,
+                    "institution_type": institution.institution_type,
+                    "location": institution.location,
+                    "email": institution.email,
+                    "created_at": (
+                        institution.created_at.isoformat()
+                        if institution.created_at
+                        else None
+                    ),
+                    "is_active": institution.is_active,
+                    "role": role,
+                    "claimable": False,
+                }
+            )
+        elif institution.owner_id is None:
+            visible.append(
+                {
+                    "id": institution.id,
+                    "name": institution.name,
+                    "institution_type": institution.institution_type,
+                    "location": institution.location,
+                    "email": institution.email,
+                    "created_at": (
+                        institution.created_at.isoformat()
+                        if institution.created_at
+                        else None
+                    ),
+                    "is_active": institution.is_active,
+                    "role": None,
+                    "claimable": True,
+                }
+            )
+
+    return jsonify(visible)
 
 
 @app.post("/api/institutions")
@@ -1225,6 +1604,7 @@ def add_institution():
         return jsonify({"error": "That email is already registered."}), 409
 
     institution = Institution(
+        owner_id=g.current_user.id,
         name=name,
         institution_type=institution_type,
         location=location or None,
@@ -1232,6 +1612,14 @@ def add_institution():
     )
 
     db.session.add(institution)
+    db.session.flush()
+    db.session.add(
+        InstitutionMember(
+            institution_id=institution.id,
+            user_id=g.current_user.id,
+            role="owner",
+        )
+    )
     db.session.commit()
 
     return (
@@ -1242,6 +1630,873 @@ def add_institution():
             }
         ),
         201,
+    )
+
+
+@app.post("/api/institutions/<int:institution_id>/claim")
+def claim_institution(institution_id):
+    institution = db.session.get(Institution, institution_id)
+
+    if institution is None:
+        return jsonify({"error": "Institution not found."}), 404
+
+    if institution.owner_id is not None:
+        return jsonify({"error": "This institution already has an owner."}), 409
+
+    institution.owner_id = g.current_user.id
+    db.session.add(
+        InstitutionMember(
+            institution_id=institution.id,
+            user_id=g.current_user.id,
+            role="owner",
+        )
+    )
+    db.session.commit()
+
+    return jsonify({"message": "Institution claimed successfully."})
+
+
+DEFAULT_SCHEDULING_RULES = {
+    "max_lectures_per_day": 4,
+    "avoid_consecutive": False,
+    "prefer_even_distribution": True,
+    "lecturer_unavailable": {},
+    "venue_unavailable": {},
+}
+
+
+def default_institution_settings():
+    return {
+        "timezone": "Africa/Lagos",
+        "school_days": [
+            "Monday",
+            "Tuesday",
+            "Wednesday",
+            "Thursday",
+            "Friday",
+        ],
+        "day_start": "08:00",
+        "day_end": "18:00",
+        "period_minutes": 60,
+        "break_rules": [],
+        "scheduling_rules": DEFAULT_SCHEDULING_RULES.copy(),
+    }
+
+
+def serialize_institution_settings(setting):
+    defaults = default_institution_settings()
+
+    if setting is None:
+        return defaults
+
+    return {
+        "timezone": setting.timezone,
+        "school_days": setting.school_days or defaults["school_days"],
+        "day_start": setting.day_start,
+        "day_end": setting.day_end,
+        "period_minutes": setting.period_minutes,
+        "break_rules": setting.break_rules or [],
+        "scheduling_rules": {
+            **defaults["scheduling_rules"],
+            **(setting.scheduling_rules or {}),
+        },
+    }
+
+
+def serialize_academic_calendar(calendar):
+    if calendar is None:
+        return {
+            "semester_name": "Semester",
+            "semester_start": None,
+            "semester_end": None,
+            "working_days": [],
+            "holidays": [],
+            "exam_periods": [],
+            "restrictions": {},
+        }
+
+    return {
+        "semester_name": calendar.semester_name,
+        "semester_start": (
+            calendar.semester_start.isoformat()
+            if calendar.semester_start
+            else None
+        ),
+        "semester_end": (
+            calendar.semester_end.isoformat()
+            if calendar.semester_end
+            else None
+        ),
+        "working_days": calendar.working_days or [],
+        "holidays": calendar.holidays or [],
+        "exam_periods": calendar.exam_periods or [],
+        "restrictions": calendar.restrictions or {},
+    }
+
+
+@app.get("/api/institutions/<int:institution_id>/settings")
+def get_institution_settings(institution_id):
+    access_error = require_institution_access(institution_id)
+
+    if access_error:
+        return access_error
+
+    setting = InstitutionSetting.query.filter_by(
+        institution_id=institution_id
+    ).first()
+
+    return jsonify(serialize_institution_settings(setting))
+
+
+@app.put("/api/institutions/<int:institution_id>/settings")
+def update_institution_settings(institution_id):
+    access_error = require_institution_access(institution_id, write=True)
+
+    if access_error:
+        return access_error
+
+    data = request.get_json(silent=True) or {}
+    defaults = default_institution_settings()
+    timezone = str(data.get("timezone") or defaults["timezone"]).strip()
+    school_days = data.get("school_days", defaults["school_days"])
+    day_start = str(data.get("day_start") or defaults["day_start"]).strip()
+    day_end = str(data.get("day_end") or defaults["day_end"]).strip()
+    period_minutes = data.get("period_minutes", defaults["period_minutes"])
+    break_rules = data.get("break_rules", defaults["break_rules"])
+    scheduling_rules = data.get(
+        "scheduling_rules",
+        defaults["scheduling_rules"],
+    )
+
+    valid_days = {
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    }
+
+    if (
+        not isinstance(school_days, list)
+        or not school_days
+        or any(day not in valid_days for day in school_days)
+        or len(school_days) != len(set(school_days))
+    ):
+        return jsonify({"error": "School days must be a valid unique list."}), 400
+
+    if not valid_time(day_start) or not valid_time(day_end):
+        return jsonify({"error": "Day start and end must use HH:MM."}), 400
+
+    if time_to_minutes(day_start) >= time_to_minutes(day_end):
+        return jsonify({"error": "Day end must be later than day start."}), 400
+
+    if (
+        isinstance(period_minutes, bool)
+        or not isinstance(period_minutes, int)
+        or not 15 <= period_minutes <= 240
+    ):
+        return jsonify({"error": "Period minutes must be between 15 and 240."}), 400
+
+    if not isinstance(break_rules, list):
+        return jsonify({"error": "Break rules must be a list."}), 400
+
+    for break_rule in break_rules:
+        if (
+            not isinstance(break_rule, dict)
+            or not valid_time(break_rule.get("start"))
+            or not valid_time(break_rule.get("end"))
+            or time_to_minutes(break_rule["start"])
+            >= time_to_minutes(break_rule["end"])
+        ):
+            return jsonify({"error": "Each break must have valid start and end times."}), 400
+
+    if not isinstance(scheduling_rules, dict):
+        return jsonify({"error": "Scheduling rules must be an object."}), 400
+
+    max_lectures = scheduling_rules.get("max_lectures_per_day")
+
+    if max_lectures is not None and (
+        isinstance(max_lectures, bool)
+        or not isinstance(max_lectures, int)
+        or not 1 <= max_lectures <= 10
+    ):
+        return jsonify({"error": "Maximum lectures per day must be 1–10."}), 400
+
+    for boolean_key in ("avoid_consecutive", "prefer_even_distribution"):
+        if boolean_key in scheduling_rules and not isinstance(
+            scheduling_rules[boolean_key],
+            bool,
+        ):
+            return jsonify({"error": f"{boolean_key} must be true or false."}), 400
+
+    for unavailable_key in ("lecturer_unavailable", "venue_unavailable"):
+        unavailable = scheduling_rules.get(unavailable_key, {})
+
+        if not isinstance(unavailable, dict):
+            return jsonify({"error": f"{unavailable_key} must be an object."}), 400
+
+    setting = InstitutionSetting.query.filter_by(
+        institution_id=institution_id
+    ).first()
+
+    if setting is None:
+        setting = InstitutionSetting(institution_id=institution_id)
+        db.session.add(setting)
+
+    setting.timezone = timezone
+    setting.school_days = school_days
+    setting.day_start = day_start
+    setting.day_end = day_end
+    setting.period_minutes = period_minutes
+    setting.break_rules = break_rules
+    setting.scheduling_rules = {
+        **defaults["scheduling_rules"],
+        **scheduling_rules,
+    }
+
+    db.session.commit()
+
+    return jsonify(
+        {
+            "message": "Scheduling settings saved successfully.",
+            "settings": serialize_institution_settings(setting),
+        }
+    )
+
+
+@app.get("/api/institutions/<int:institution_id>/calendar")
+def get_academic_calendar(institution_id):
+    access_error = require_institution_access(institution_id)
+
+    if access_error:
+        return access_error
+
+    calendar = AcademicCalendar.query.filter_by(
+        institution_id=institution_id
+    ).first()
+
+    return jsonify(serialize_academic_calendar(calendar))
+
+
+@app.put("/api/institutions/<int:institution_id>/calendar")
+def update_academic_calendar(institution_id):
+    access_error = require_institution_access(institution_id, write=True)
+
+    if access_error:
+        return access_error
+
+    data = request.get_json(silent=True) or {}
+    semester_name = str(data.get("semester_name") or "Semester").strip()
+    working_days = data.get("working_days", [])
+    holidays = data.get("holidays", [])
+    exam_periods = data.get("exam_periods", [])
+    restrictions = data.get("restrictions", {})
+
+    if not semester_name:
+        return jsonify({"error": "Semester name is required."}), 400
+
+    valid_days = {
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+    }
+
+    if (
+        not isinstance(working_days, list)
+        or any(day not in valid_days for day in working_days)
+    ):
+        return jsonify({"error": "Working days must be valid day names."}), 400
+
+    if not isinstance(holidays, list):
+        return jsonify({"error": "Holidays must be a list."}), 400
+
+    if not isinstance(exam_periods, list):
+        return jsonify({"error": "Exam periods must be a list."}), 400
+
+    for period in exam_periods:
+        if (
+            not isinstance(period, dict)
+            or period.get("day") not in valid_days
+            or not valid_time(period.get("start"))
+            or not valid_time(period.get("end"))
+            or time_to_minutes(period["start"]) >= time_to_minutes(period["end"])
+        ):
+            return jsonify({"error": "Each exam period must have valid details."}), 400
+
+    if not isinstance(restrictions, dict):
+        return jsonify({"error": "Restrictions must be an object."}), 400
+
+    try:
+        semester_start = (
+            date.fromisoformat(data["semester_start"])
+            if data.get("semester_start")
+            else None
+        )
+        semester_end = (
+            date.fromisoformat(data["semester_end"])
+            if data.get("semester_end")
+            else None
+        )
+    except ValueError:
+        return jsonify({"error": "Semester dates must use YYYY-MM-DD."}), 400
+
+    if (
+        semester_start
+        and semester_end
+        and semester_start > semester_end
+    ):
+        return jsonify({"error": "Semester end must be after semester start."}), 400
+
+    calendar = AcademicCalendar.query.filter_by(
+        institution_id=institution_id
+    ).first()
+
+    if calendar is None:
+        calendar = AcademicCalendar(institution_id=institution_id)
+        db.session.add(calendar)
+
+    calendar.semester_name = semester_name
+    calendar.semester_start = semester_start
+    calendar.semester_end = semester_end
+    calendar.working_days = working_days
+    calendar.holidays = holidays
+    calendar.exam_periods = exam_periods
+    calendar.restrictions = restrictions
+
+    db.session.commit()
+
+    return jsonify(
+        {
+            "message": "Academic calendar saved successfully.",
+            "calendar": serialize_academic_calendar(calendar),
+        }
+    )
+
+
+@app.get("/api/institutions/<int:institution_id>/members")
+def get_institution_members(institution_id):
+    access_error = require_admin_role(institution_id)
+
+    if access_error:
+        return access_error
+
+    institution = db.session.get(Institution, institution_id)
+    members = InstitutionMember.query.filter_by(
+        institution_id=institution_id
+    ).all()
+    member_ids = {member.user_id for member in members}
+
+    users = User.query.filter(User.id.in_(member_ids)).all()
+    users_by_id = {user.id: user for user in users}
+
+    return jsonify(
+        [
+            {
+                "id": user.id,
+                "name": user.name,
+                "email": user.email,
+                "role": member.role,
+            }
+            for member in members
+            for user in [users_by_id.get(member.user_id)]
+            if user is not None
+        ]
+    )
+
+
+@app.post("/api/institutions/<int:institution_id>/members")
+def add_institution_member(institution_id):
+    access_error = require_admin_role(institution_id)
+
+    if access_error:
+        return access_error
+
+    data = request.get_json(silent=True) or {}
+    email = normalize_text(data.get("email"))
+    role = str(data.get("role") or "").strip().lower()
+
+    if role not in ("admin", "scheduler", "viewer"):
+        return jsonify({"error": "Role must be admin, scheduler, or viewer."}), 400
+
+    user = User.query.filter_by(email=email).first()
+
+    if user is None:
+        return jsonify({"error": "No account exists with that email."}), 404
+
+    existing = InstitutionMember.query.filter_by(
+        institution_id=institution_id,
+        user_id=user.id,
+    ).first()
+
+    if existing:
+        return jsonify({"error": "This account is already a member."}), 409
+
+    db.session.add(
+        InstitutionMember(
+            institution_id=institution_id,
+            user_id=user.id,
+            role=role,
+        )
+    )
+    db.session.commit()
+
+    return (
+        jsonify(
+            {
+                "message": "Member added successfully.",
+                "member": {
+                    "id": user.id,
+                    "name": user.name,
+                    "email": user.email,
+                    "role": role,
+                },
+            }
+        ),
+        201,
+    )
+
+
+@app.put("/api/institutions/<int:institution_id>/members/<int:user_id>")
+def update_institution_member(institution_id, user_id):
+    access_error = require_admin_role(institution_id)
+
+    if access_error:
+        return access_error
+
+    data = request.get_json(silent=True) or {}
+    role = str(data.get("role") or "").strip().lower()
+
+    if role not in ("admin", "scheduler", "viewer"):
+        return jsonify({"error": "Role must be admin, scheduler, or viewer."}), 400
+
+    member = InstitutionMember.query.filter_by(
+        institution_id=institution_id,
+        user_id=user_id,
+    ).first()
+
+    if member is None:
+        return jsonify({"error": "Member not found."}), 404
+
+    if member.role == "owner":
+        return jsonify({"error": "The institution owner cannot be changed."}), 403
+
+    member.role = role
+    db.session.commit()
+
+    return jsonify({"message": "Member role updated successfully."})
+
+
+@app.delete("/api/institutions/<int:institution_id>/members/<int:user_id>")
+def remove_institution_member(institution_id, user_id):
+    access_error = require_admin_role(institution_id)
+
+    if access_error:
+        return access_error
+
+    member = InstitutionMember.query.filter_by(
+        institution_id=institution_id,
+        user_id=user_id,
+    ).first()
+
+    if member is None:
+        return jsonify({"error": "Member not found."}), 404
+
+    if member.role == "owner":
+        return jsonify({"error": "The institution owner cannot be removed."}), 403
+
+    db.session.delete(member)
+    db.session.commit()
+
+    return jsonify({"message": "Member removed successfully."})
+
+
+# =========================
+# IMPORT AND EXPORT
+# =========================
+
+
+IMPORT_FIELDS = {
+    "lecturers": ["name", "department"],
+    "venues": ["name", "capacity"],
+    "student_groups": [
+        "name",
+        "institution_type",
+        "department",
+        "level",
+        "student_count",
+    ],
+    "courses": [
+        "code",
+        "title",
+        "department",
+        "level",
+        "duration",
+        "lecturer_name",
+    ],
+}
+
+
+def read_import_rows(upload):
+    filename = (upload.filename or "").lower()
+
+    if filename.endswith(".xlsx"):
+        workbook = load_workbook(BytesIO(upload.read()), data_only=True)
+        worksheet = workbook.active
+        values = list(worksheet.iter_rows(values_only=True))
+
+        if not values:
+            return []
+
+        headers = [
+            str(value or "").strip().lower().replace(" ", "_")
+            for value in values[0]
+        ]
+
+        return [
+            {
+                header: row[index]
+                for index, header in enumerate(headers)
+                if header
+            }
+            for row in values[1:]
+            if any(value not in (None, "") for value in row)
+        ]
+
+    text = upload.read().decode("utf-8-sig")
+    reader = csv.DictReader(StringIO(text))
+
+    return [
+        {
+            str(key or "").strip().lower().replace(" ", "_"): value
+            for key, value in row.items()
+        }
+        for row in reader
+    ]
+
+
+def parse_int(value, field_name):
+    try:
+        parsed = int(value)
+    except (ValueError, TypeError):
+        raise ValueError(f"{field_name} must be a whole number.")
+
+    if parsed < 0:
+        raise ValueError(f"{field_name} cannot be negative.")
+
+    return parsed
+
+
+@app.post("/api/import-export/import")
+def import_resource():
+    institution_id = request.form.get("institution_id", type=int)
+    resource_type = str(request.form.get("resource_type") or "").strip().lower()
+    upload = request.files.get("file")
+
+    if institution_id is None:
+        return jsonify({"error": "institution_id is required."}), 400
+
+    if resource_type not in IMPORT_FIELDS:
+        return jsonify({"error": "Unsupported resource type."}), 400
+
+    if upload is None:
+        return jsonify({"error": "Upload a CSV or XLSX file."}), 400
+
+    try:
+        rows = read_import_rows(upload)
+    except Exception as exc:
+        return jsonify({"error": f"Could not read the file: {exc}"}), 400
+
+    if not rows:
+        return jsonify({"error": "The file has no data rows."}), 400
+
+    institution = db.session.get(Institution, institution_id)
+
+    if institution is None:
+        return jsonify({"error": "Institution not found."}), 404
+
+    imported = []
+    errors = []
+
+    for row_number, row in enumerate(rows, start=2):
+        try:
+            if resource_type == "lecturers":
+                name = str(row.get("name") or "").strip()
+                department = str(row.get("department") or "").strip()
+
+                if not name or not department:
+                    raise ValueError("name and department are required.")
+
+                record = Lecturer(
+                    institution_id=institution_id,
+                    name=name,
+                    department=department,
+                )
+            elif resource_type == "venues":
+                name = str(row.get("name") or "").strip()
+                capacity = parse_int(row.get("capacity"), "capacity")
+
+                if not name or capacity < 1:
+                    raise ValueError("name is required and capacity must be at least 1.")
+
+                record = Venue(
+                    institution_id=institution_id,
+                    name=name,
+                    capacity=capacity,
+                )
+            elif resource_type == "student_groups":
+                name = str(row.get("name") or "").strip()
+                institution_type = str(
+                    row.get("institution_type") or institution.institution_type
+                ).strip().lower()
+                department = str(row.get("department") or "").strip()
+                level = str(row.get("level") or "").strip()
+                student_count = parse_int(
+                    row.get("student_count"),
+                    "student_count",
+                )
+
+                if not name or not level:
+                    raise ValueError("name and level are required.")
+
+                if institution_type != institution.institution_type:
+                    raise ValueError(
+                        "institution_type must match the institution."
+                    )
+
+                if institution_type == "university" and not department:
+                    raise ValueError("department is required for university groups.")
+
+                record = StudentGroup(
+                    institution_id=institution_id,
+                    institution_type=institution_type,
+                    name=name,
+                    department=department or None,
+                    level=level,
+                    student_count=student_count,
+                )
+            else:
+                code = str(row.get("code") or "").strip()
+                title = str(row.get("title") or "").strip()
+                department = str(row.get("department") or "").strip()
+                level = str(row.get("level") or "").strip()
+                duration = parse_int(row.get("duration"), "duration")
+                lecturer_name = str(row.get("lecturer_name") or "").strip()
+
+                if not code or not title or not department or not level:
+                    raise ValueError(
+                        "code, title, department, and level are required."
+                    )
+
+                if not 1 <= duration <= 4:
+                    raise ValueError("duration must be between 1 and 4.")
+
+                lecturer = (
+                    Lecturer.query.filter_by(
+                        institution_id=institution_id,
+                        name=lecturer_name,
+                    ).first()
+                    if lecturer_name
+                    else None
+                )
+
+                if lecturer is None:
+                    raise ValueError(
+                        "lecturer_name must match an existing lecturer."
+                    )
+
+                record = Course(
+                    institution_id=institution_id,
+                    code=code,
+                    title=title,
+                    department=department,
+                    level=level,
+                    duration=duration,
+                    lecturer_id=lecturer.id,
+                )
+
+            with db.session.begin_nested():
+                db.session.add(record)
+                db.session.flush()
+            imported.append(record)
+        except Exception as exc:
+            errors.append({"row": row_number, "error": str(exc)})
+
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Resource import failed")
+        return jsonify({"error": "Could not import the file."}), 500
+
+    return jsonify(
+        {
+            "message": f"Imported {len(imported)} {resource_type}.",
+            "imported_count": len(imported),
+            "errors": errors,
+        }
+    )
+
+
+def build_export_rows(resource_type, institution_id):
+    if resource_type == "lecturers":
+        records = Lecturer.query.filter_by(institution_id=institution_id).all()
+        return (
+            ["name", "department"],
+            [[record.name, record.department] for record in records],
+        )
+
+    if resource_type == "venues":
+        records = Venue.query.filter_by(institution_id=institution_id).all()
+        return (
+            ["name", "capacity"],
+            [[record.name, record.capacity] for record in records],
+        )
+
+    if resource_type == "student_groups":
+        records = StudentGroup.query.filter_by(
+            institution_id=institution_id
+        ).all()
+        return (
+            [
+                "name",
+                "institution_type",
+                "department",
+                "level",
+                "student_count",
+            ],
+            [
+                [
+                    record.name,
+                    record.institution_type,
+                    record.department,
+                    record.level,
+                    record.student_count,
+                ]
+                for record in records
+            ],
+        )
+
+    if resource_type == "courses":
+        records = Course.query.filter_by(institution_id=institution_id).all()
+        return (
+            [
+                "code",
+                "title",
+                "department",
+                "level",
+                "duration",
+                "lecturer_name",
+            ],
+            [
+                [
+                    record.code,
+                    record.title,
+                    record.department,
+                    record.level,
+                    record.duration,
+                    record.lecturer.name if record.lecturer else "",
+                ]
+                for record in records
+            ],
+        )
+
+    entries = TimetableEntry.query.filter_by(
+        institution_id=institution_id
+    ).all()
+    rows = []
+
+    for entry in entries:
+        course = db.session.get(Course, entry.course_id)
+        group = db.session.get(StudentGroup, entry.group_id)
+        venue = db.session.get(Venue, entry.venue_id)
+        lecturer = db.session.get(Lecturer, entry.lecturer_id)
+        rows.append(
+            [
+                course.code if course else "",
+                course.title if course else "",
+                lecturer.name if lecturer else "",
+                group.name if group else "",
+                entry.day,
+                entry.start_time,
+                entry.end_time,
+                venue.name if venue else "",
+            ]
+        )
+
+    return (
+        [
+            "course_code",
+            "course_title",
+            "lecturer",
+            "student_group",
+            "day",
+            "start_time",
+            "end_time",
+            "venue",
+        ],
+        rows,
+    )
+
+
+@app.get("/api/import-export/export")
+def export_resource():
+    institution_id = request.args.get("institution_id", type=int)
+    resource_type = request.args.get("resource_type", "timetable").lower()
+    output_format = request.args.get("format", "csv").lower()
+
+    if not institution_id:
+        return jsonify({"error": "institution_id is required."}), 400
+
+    if resource_type not in (
+        "lecturers",
+        "venues",
+        "student_groups",
+        "courses",
+        "timetable",
+    ):
+        return jsonify({"error": "Unsupported resource type."}), 400
+
+    if output_format not in ("csv", "xlsx"):
+        return jsonify({"error": "Format must be csv or xlsx."}), 400
+
+    headers, rows = build_export_rows(resource_type, institution_id)
+
+    if output_format == "csv":
+        output = StringIO()
+        writer = csv.writer(output)
+        writer.writerow(headers)
+        writer.writerows(rows)
+        stream = BytesIO(output.getvalue().encode("utf-8-sig"))
+        mimetype = "text/csv"
+    else:
+        workbook = Workbook()
+        worksheet = workbook.active
+        worksheet.title = resource_type.replace("_", " ").title()
+        worksheet.append(headers)
+
+        for row in rows:
+            worksheet.append(row)
+
+        stream = BytesIO()
+        workbook.save(stream)
+        stream.seek(0)
+        mimetype = (
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+
+    stream.seek(0)
+
+    return send_file(
+        stream,
+        mimetype=mimetype,
+        as_attachment=True,
+        download_name=f"{resource_type}.{output_format}",
     )
 
 
@@ -1276,9 +2531,506 @@ def get_timetables():
     )
 
 
+def timetable_entry_signature(entry):
+    return (
+        entry.course_id,
+        entry.group_id,
+        entry.lecturer_id,
+        entry.venue_id,
+        entry.day,
+        entry.start_time,
+        entry.end_time,
+    )
+
+
+def serialize_timetable_version(version):
+    entry_count = TimetableVersionEntry.query.filter_by(
+        version_id=version.id
+    ).count()
+
+    return {
+        "id": version.id,
+        "name": version.name,
+        "status": version.status,
+        "source": version.source,
+        "created_at": version.created_at.isoformat() if version.created_at else None,
+        "published_at": (
+            version.published_at.isoformat() if version.published_at else None
+        ),
+        "notes": version.notes,
+        "entry_count": entry_count,
+    }
+
+
+@app.get("/api/timetables/versions")
+def get_timetable_versions():
+    institution_id = request.args.get("institution_id", type=int)
+
+    if not institution_id:
+        return jsonify({"error": "institution_id is required"}), 400
+
+    versions = (
+        TimetableVersion.query.filter_by(institution_id=institution_id)
+        .order_by(TimetableVersion.created_at.desc())
+        .all()
+    )
+
+    return jsonify([serialize_timetable_version(version) for version in versions])
+
+
+@app.post("/api/timetables/versions")
+def create_timetable_version():
+    data = request.get_json(silent=True) or {}
+
+    try:
+        institution_id = int(data.get("institution_id"))
+    except (ValueError, TypeError):
+        return jsonify({"error": "A valid institution_id is required."}), 400
+
+    name = str(data.get("name") or "").strip()
+    notes = str(data.get("notes") or "").strip()
+    source = str(data.get("source") or "manual").strip().lower()
+
+    if not name:
+        return jsonify({"error": "Version name is required."}), 400
+
+    if source not in ("manual", "generated"):
+        return jsonify({"error": "Version source must be manual or generated."}), 400
+
+    current_entries = TimetableEntry.query.filter_by(
+        institution_id=institution_id
+    ).all()
+
+    version = TimetableVersion(
+        institution_id=institution_id,
+        name=name,
+        status="draft",
+        source=source,
+        created_by=g.current_user.id,
+        notes=notes or None,
+    )
+
+    db.session.add(version)
+    db.session.flush()
+
+    for entry in current_entries:
+        db.session.add(
+            TimetableVersionEntry(
+                version_id=version.id,
+                institution_id=institution_id,
+                course_id=entry.course_id,
+                group_id=entry.group_id,
+                lecturer_id=entry.lecturer_id,
+                venue_id=entry.venue_id,
+                day=entry.day,
+                start_time=entry.start_time,
+                end_time=entry.end_time,
+            )
+        )
+
+    db.session.commit()
+
+    return (
+        jsonify(
+            {
+                "message": "Timetable version created successfully.",
+                "version": serialize_timetable_version(version),
+            }
+        ),
+        201,
+    )
+
+
+@app.post("/api/timetables/versions/<int:version_id>/publish")
+def publish_timetable_version(version_id):
+    data = request.get_json(silent=True) or {}
+
+    try:
+        institution_id = int(data.get("institution_id"))
+    except (ValueError, TypeError):
+        return jsonify({"error": "A valid institution_id is required."}), 400
+
+    version = TimetableVersion.query.filter_by(
+        id=version_id,
+        institution_id=institution_id,
+    ).first()
+
+    if version is None:
+        return jsonify({"error": "Timetable version not found."}), 404
+
+    TimetableVersion.query.filter_by(
+        institution_id=institution_id,
+        status="published",
+    ).update({"status": "archived"})
+
+    version.status = "published"
+    version.published_at = db.func.current_timestamp()
+    db.session.commit()
+
+    return jsonify(
+        {
+            "message": "Timetable version published successfully.",
+            "version": serialize_timetable_version(version),
+        }
+    )
+
+
+@app.post("/api/timetables/versions/<int:version_id>/restore")
+def restore_timetable_version(version_id):
+    data = request.get_json(silent=True) or {}
+
+    try:
+        institution_id = int(data.get("institution_id"))
+    except (ValueError, TypeError):
+        return jsonify({"error": "A valid institution_id is required."}), 400
+
+    version = TimetableVersion.query.filter_by(
+        id=version_id,
+        institution_id=institution_id,
+    ).first()
+
+    if version is None:
+        return jsonify({"error": "Timetable version not found."}), 404
+
+    version_entries = TimetableVersionEntry.query.filter_by(
+        version_id=version.id,
+        institution_id=institution_id,
+    ).all()
+
+    TimetableEntry.query.filter_by(institution_id=institution_id).delete()
+
+    for entry in version_entries:
+        db.session.add(
+            TimetableEntry(
+                institution_id=institution_id,
+                course_id=entry.course_id,
+                group_id=entry.group_id,
+                lecturer_id=entry.lecturer_id,
+                venue_id=entry.venue_id,
+                day=entry.day,
+                start_time=entry.start_time,
+                end_time=entry.end_time,
+            )
+        )
+
+    db.session.commit()
+
+    return jsonify(
+        {
+            "message": "Timetable version restored successfully.",
+            "restored_count": len(version_entries),
+        }
+    )
+
+
+@app.get("/api/timetables/versions/<int:version_id>/compare")
+def compare_timetable_version(version_id):
+    institution_id = request.args.get("institution_id", type=int)
+
+    if not institution_id:
+        return jsonify({"error": "institution_id is required"}), 400
+
+    version = TimetableVersion.query.filter_by(
+        id=version_id,
+        institution_id=institution_id,
+    ).first()
+
+    if version is None:
+        return jsonify({"error": "Timetable version not found."}), 404
+
+    current_entries = TimetableEntry.query.filter_by(
+        institution_id=institution_id
+    ).all()
+    version_entries = TimetableVersionEntry.query.filter_by(
+        version_id=version.id,
+        institution_id=institution_id,
+    ).all()
+
+    current_signatures = {
+        timetable_entry_signature(entry) for entry in current_entries
+    }
+    version_signatures = {
+        timetable_entry_signature(entry) for entry in version_entries
+    }
+
+    return jsonify(
+        {
+            "current_count": len(current_signatures),
+            "version_count": len(version_signatures),
+            "unchanged_count": len(current_signatures & version_signatures),
+            "added_count": len(current_signatures - version_signatures),
+            "removed_count": len(version_signatures - current_signatures),
+        }
+    )
+
+
+@app.delete("/api/timetables/versions/<int:version_id>")
+def delete_timetable_version(version_id):
+    institution_id = request.args.get("institution_id", type=int)
+
+    if not institution_id:
+        return jsonify({"error": "institution_id is required"}), 400
+
+    version = TimetableVersion.query.filter_by(
+        id=version_id,
+        institution_id=institution_id,
+    ).first()
+
+    if version is None:
+        return jsonify({"error": "Timetable version not found."}), 404
+
+    TimetableVersionEntry.query.filter_by(version_id=version.id).delete()
+    db.session.delete(version)
+    db.session.commit()
+
+    return jsonify({"message": "Timetable version deleted successfully."})
+
+
 # =========================
 # TIMETABLE GENERATOR
 # =========================
+
+
+@app.post("/api/timetables/validate")
+def validate_timetable_requirements():
+    data = request.get_json(silent=True) or {}
+
+    try:
+        institution_id = int(data.get("institution_id"))
+    except (ValueError, TypeError):
+        return jsonify({"error": "A valid institution_id is required."}), 400
+
+    institution = db.session.get(Institution, institution_id)
+
+    if institution is None or not institution.is_active:
+        return jsonify({"error": "Institution not found or inactive."}), 404
+
+    courses = Course.query.filter_by(institution_id=institution_id).all()
+    groups = StudentGroup.query.filter_by(institution_id=institution_id).all()
+    venues = Venue.query.filter_by(institution_id=institution_id).all()
+    lecturers = Lecturer.query.filter_by(institution_id=institution_id).all()
+    existing_entries = TimetableEntry.query.filter_by(
+        institution_id=institution_id
+    ).all()
+
+    errors = []
+    warnings = []
+    checks = []
+
+    def add_check(label, ok, detail):
+        checks.append({"label": label, "ok": ok, "detail": detail})
+
+    if not courses:
+        errors.append("Add at least one course.")
+    add_check(
+        "Courses",
+        bool(courses),
+        f"{len(courses)} course(s) registered.",
+    )
+
+    if not groups:
+        errors.append("Add at least one student group.")
+    add_check(
+        "Student groups",
+        bool(groups),
+        f"{len(groups)} student group(s) registered.",
+    )
+
+    if not venues:
+        errors.append("Add at least one venue.")
+    add_check(
+        "Venues",
+        bool(venues),
+        f"{len(venues)} venue(s) registered.",
+    )
+
+    if not lecturers:
+        errors.append("Add at least one lecturer.")
+    add_check(
+        "Lecturers",
+        bool(lecturers),
+        f"{len(lecturers)} lecturer(s) registered.",
+    )
+
+    lecturer_ids = {lecturer.id for lecturer in lecturers}
+    invalid_duration_courses = []
+    unassigned_courses = []
+    invalid_lecturer_courses = []
+
+    for course in courses:
+        if (
+            isinstance(course.duration, bool)
+            or not isinstance(course.duration, int)
+            or not 1 <= course.duration <= 4
+        ):
+            invalid_duration_courses.append(course.code)
+
+        if course.lecturer_id is None:
+            unassigned_courses.append(course.code)
+        elif course.lecturer_id not in lecturer_ids:
+            invalid_lecturer_courses.append(course.code)
+
+    if invalid_duration_courses:
+        errors.append(
+            "Invalid course duration: "
+            + ", ".join(invalid_duration_courses)
+            + ". Durations must be 1–4 hours."
+        )
+
+    if unassigned_courses:
+        errors.append(
+            "Assign lecturers to: " + ", ".join(unassigned_courses) + "."
+        )
+
+    if invalid_lecturer_courses:
+        errors.append(
+            "Invalid lecturer assignments: "
+            + ", ".join(invalid_lecturer_courses)
+            + "."
+        )
+
+    add_check(
+        "Course setup",
+        not (
+            invalid_duration_courses
+            or unassigned_courses
+            or invalid_lecturer_courses
+        ),
+        (
+            "Course durations and lecturer assignments are valid."
+            if not (
+                invalid_duration_courses
+                or unassigned_courses
+                or invalid_lecturer_courses
+            )
+            else "One or more courses need attention."
+        ),
+    )
+
+    compatible_assignments = []
+    incompatible_courses = set()
+    incompatible_groups = set()
+
+    for group in groups:
+        if group.institution_type != institution.institution_type:
+            incompatible_groups.add(group.name)
+            continue
+
+        for course in courses:
+            if normalize_level(course.level) != normalize_level(group.level):
+                incompatible_courses.add(course.code)
+                continue
+
+            if (
+                institution.institution_type == "university"
+                and normalize_text(course.department)
+                != normalize_text(group.department)
+            ):
+                incompatible_courses.add(course.code)
+                continue
+
+            compatible_assignments.append((group, course))
+
+    if incompatible_groups:
+        warnings.append(
+            "Institution type mismatch: " + ", ".join(sorted(incompatible_groups)) + "."
+        )
+
+    if not compatible_assignments:
+        errors.append(
+            "No course/student-group combinations match by type, level, and department."
+        )
+
+    add_check(
+        "Course compatibility",
+        bool(compatible_assignments),
+        f"{len(compatible_assignments)} compatible assignment(s) found.",
+    )
+
+    capacity_failures = []
+    venue_compatible_assignments = []
+
+    for group, course in compatible_assignments:
+        suitable_venues = [
+            venue for venue in venues if venue.capacity >= group.student_count
+        ]
+
+        if not suitable_venues:
+            capacity_failures.append(
+                f"{group.name} ({group.student_count} students)"
+            )
+        else:
+            venue_compatible_assignments.append((group, course))
+
+    if capacity_failures:
+        errors.append(
+            "No venue has enough capacity for: "
+            + ", ".join(capacity_failures)
+            + "."
+        )
+
+    add_check(
+        "Venue capacity",
+        not capacity_failures,
+        (
+            "Every compatible group has a suitable venue."
+            if not capacity_failures
+            else "One or more groups need a larger venue."
+        ),
+    )
+
+    existing_assignment_keys = {
+        (entry.group_id, entry.course_id) for entry in existing_entries
+    }
+    unscheduled_assignments = [
+        (group, course)
+        for group, course in venue_compatible_assignments
+        if (group.id, course.id) not in existing_assignment_keys
+    ]
+
+    if existing_entries:
+        warnings.append(
+            f"{len(existing_entries)} existing entry/entries will be preserved."
+        )
+
+    if not unscheduled_assignments:
+        warnings.append(
+            "Every compatible assignment is already scheduled."
+        )
+
+    total_capacity = len(venues) * 5 * 10
+    if len(unscheduled_assignments) > total_capacity:
+        errors.append(
+            "The requested assignments exceed the rough weekly capacity."
+        )
+
+    add_check(
+        "Scheduling capacity",
+        len(unscheduled_assignments) <= total_capacity,
+        (
+            f"{len(unscheduled_assignments)} new assignment(s) to place "
+            f"against a rough capacity of {total_capacity} slots."
+        ),
+    )
+
+    return jsonify(
+        {
+            "ready": not errors,
+            "errors": errors,
+            "warnings": warnings,
+            "checks": checks,
+            "summary": {
+                "courses": len(courses),
+                "groups": len(groups),
+                "venues": len(venues),
+                "lecturers": len(lecturers),
+                "compatible_assignments": len(compatible_assignments),
+                "venue_compatible_assignments": len(venue_compatible_assignments),
+                "unscheduled_assignments": len(unscheduled_assignments),
+                "existing_entries": len(existing_entries),
+            },
+        }
+    )
 
 
 @app.post("/api/timetables/generate")
@@ -1294,6 +3046,29 @@ def generate_timetable():
 
     if institution is None or not institution.is_active:
         return jsonify({"error": "Institution not found or inactive."}), 404
+
+    setting = InstitutionSetting.query.filter_by(
+        institution_id=institution_id
+    ).first()
+    calendar = AcademicCalendar.query.filter_by(
+        institution_id=institution_id
+    ).first()
+    settings = serialize_institution_settings(setting)
+    calendar_data = serialize_academic_calendar(calendar)
+    days = (
+        calendar_data["working_days"]
+        if calendar_data["working_days"]
+        else settings["school_days"]
+    )
+    day_start_minutes = time_to_minutes(settings["day_start"])
+    day_end_minutes = time_to_minutes(settings["day_end"])
+    period_minutes = settings["period_minutes"]
+    break_rules = settings["break_rules"]
+    scheduling_rules = settings["scheduling_rules"]
+    exam_periods = calendar_data["exam_periods"]
+    max_lectures_per_day = scheduling_rules["max_lectures_per_day"]
+    avoid_consecutive = scheduling_rules["avoid_consecutive"]
+    prefer_even_distribution = scheduling_rules["prefer_even_distribution"]
 
     courses = Course.query.filter_by(institution_id=institution_id).all()
     groups = StudentGroup.query.filter_by(institution_id=institution_id).all()
@@ -1425,18 +3200,7 @@ def generate_timetable():
                 409,
             )
 
-        valid_days = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday"}
-
-        def valid_time(value):
-            return (
-                isinstance(value, str)
-                and len(value) == 5
-                and value[2] == ":"
-                and value[:2].isdigit()
-                and value[3:].isdigit()
-                and 0 <= int(value[:2]) <= 23
-                and 0 <= int(value[3:]) <= 59
-            )
+        valid_days = set(days)
 
         if (
             entry.day not in valid_days
@@ -1469,11 +3233,14 @@ def generate_timetable():
             )
 
         # Ensure existing entries fall within the permitted scheduling hours.
-        if entry.start_time < "08:00" or entry.end_time > "18:00":
+        if (
+            time_to_minutes(entry.start_time) < day_start_minutes
+            or time_to_minutes(entry.end_time) > day_end_minutes
+        ):
             return (
                 jsonify(
                     {
-                        "error": f"Existing timetable entry {entry.id} is outside the permitted scheduling hours (08:00–18:00)."
+                        "error": f"Existing timetable entry {entry.id} is outside the configured scheduling hours."
                     }
                 ),
                 409,
@@ -1553,8 +3320,11 @@ def generate_timetable():
 
     assignments.sort(key=lambda item: (-item[1].duration, -item[0].student_count))
 
-    days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
-    start_hours = range(8, 18)
+    start_minutes = range(
+        day_start_minutes,
+        day_end_minutes,
+        period_minutes,
+    )
 
     scheduled = []
 
@@ -1626,32 +3396,167 @@ def generate_timetable():
         day_load[entry.day] += 1
 
     required_schedule_count = len(assignments) + sum(day_load.values())
-    target_day_load = (
-        required_schedule_count + len(days) - 1
-    ) // len(days)
+    target_day_load = min(
+        max_lectures_per_day,
+        (
+            required_schedule_count + len(days) - 1
+        ) // len(days),
+    )
+
+    if not prefer_even_distribution:
+        target_day_load = max_lectures_per_day
+
+    def unavailable_periods(resource_type, resource_id, day, start, end):
+        unavailable = scheduling_rules.get(resource_type, {})
+        periods = unavailable.get(str(resource_id), [])
+
+        return any(
+            period.get("day") == day
+            and times_overlap(
+                start,
+                end,
+                period.get("start", ""),
+                period.get("end", ""),
+            )
+            for period in periods
+            if isinstance(period, dict)
+        )
+
+    def is_consecutive(busy, key, start, end):
+        return any(
+            existing_end == start or existing_start == end
+            for existing_start, existing_end in busy.get(key, [])
+        )
+
+    failure_metrics = {
+        "blocked_by_day_limit": 0,
+        "blocked_by_break": 0,
+        "blocked_by_wednesday_restriction": 0,
+        "blocked_by_group": 0,
+        "blocked_by_lecturer": 0,
+        "blocked_by_venue": 0,
+        "blocked_by_unavailable_period": 0,
+        "blocked_by_consecutive_rule": 0,
+    }
+    failure_context = None
+
+    def generation_failure_response():
+        suggestions = []
+
+        if failure_metrics["blocked_by_venue"] > 0:
+            suggestions.append("Add more venues or increase venue capacity.")
+
+        if failure_metrics["blocked_by_lecturer"] > 0:
+            suggestions.append(
+                "Assign more lecturers or reduce lecturer availability conflicts."
+            )
+
+        if failure_metrics["blocked_by_group"] > 0:
+            suggestions.append(
+                "Reduce the number of overlapping lectures for the same student group."
+            )
+
+        if failure_metrics["blocked_by_day_limit"] > 0:
+            suggestions.append(
+                "Increase the maximum lectures per day or add more working days."
+            )
+
+        if failure_metrics["blocked_by_unavailable_period"] > 0:
+            suggestions.append(
+                "Review lecturer and venue unavailable periods."
+            )
+
+        if not suggestions:
+            suggestions.append(
+                "Add more compatible resources or widen the configured working hours."
+            )
+
+        return (
+            jsonify(
+                {
+                    "error": "No conflict-free timetable could be generated.",
+                    "failure": {
+                        "assignment": failure_context,
+                        "metrics": failure_metrics,
+                        "suggestions": suggestions,
+                    },
+                }
+            ),
+            409,
+        )
+
+    if required_schedule_count > len(days) * max_lectures_per_day:
+        failed_group, failed_course = assignments[-1]
+        failure_context = {
+            "group": failed_group.name,
+            "course": failed_course.code,
+            "duration": failed_course.duration,
+        }
+        failure_metrics["blocked_by_day_limit"] = (
+            required_schedule_count - len(days) * max_lectures_per_day
+        )
+        return generation_failure_response()
 
     def place(index):
+        nonlocal failure_context
+
         if index == len(assignments):
             return True
 
         group, course = assignments[index]
         duration = course.duration
+        failure_context = {
+            "group": group.name,
+            "course": course.code,
+            "duration": duration,
+        }
 
-        ordered_days = sorted(days, key=lambda d: (day_load[d], d))
+        ordered_days = (
+            sorted(days, key=lambda d: (day_load[d], d))
+            if prefer_even_distribution
+            else days
+        )
 
         for day in ordered_days:
             if day_load[day] >= target_day_load:
+                failure_metrics["blocked_by_day_limit"] += 1
                 continue
 
-            for start in start_hours:
+            for start in start_minutes:
 
-                end = start + duration
+                duration_minutes = duration * 60
+                end = start + duration_minutes
 
-                if end > 18:
+                if end > day_end_minutes:
                     continue
 
-                start_time = f"{start:02d}:00"
-                end_time = f"{end:02d}:00"
+                start_time = format_minutes(start)
+                end_time = format_minutes(end)
+
+                if any(
+                    times_overlap(
+                        start_time,
+                        end_time,
+                        break_rule["start"],
+                        break_rule["end"],
+                    )
+                    for break_rule in break_rules
+                ):
+                    failure_metrics["blocked_by_break"] += 1
+                    continue
+
+                if any(
+                    period.get("day") == day
+                    and times_overlap(
+                        start_time,
+                        end_time,
+                        period.get("start", ""),
+                        period.get("end", ""),
+                    )
+                    for period in exam_periods
+                ):
+                    failure_metrics["blocked_by_break"] += 1
+                    continue
 
                 if (
                     institution.institution_type == "university"
@@ -1663,15 +3568,40 @@ def generate_timetable():
                         "18:00",
                     )
                 ):
+                    failure_metrics["blocked_by_wednesday_restriction"] += 1
                     continue
 
                 g_key = (group.id, day)
                 l_key = (course.lecturer_id, day)
 
                 if not free(group_busy, g_key, start_time, end_time):
+                    failure_metrics["blocked_by_group"] += 1
                     continue
 
                 if not free(lecturer_busy, l_key, start_time, end_time):
+                    failure_metrics["blocked_by_lecturer"] += 1
+                    continue
+
+                if avoid_consecutive and (
+                    is_consecutive(group_busy, g_key, start_time, end_time)
+                    or is_consecutive(
+                        lecturer_busy,
+                        l_key,
+                        start_time,
+                        end_time,
+                    )
+                ):
+                    failure_metrics["blocked_by_consecutive_rule"] += 1
+                    continue
+
+                if unavailable_periods(
+                    "lecturer_unavailable",
+                    course.lecturer_id,
+                    day,
+                    start_time,
+                    end_time,
+                ):
+                    failure_metrics["blocked_by_unavailable_period"] += 1
                     continue
 
                 suitable = sorted(
@@ -1684,6 +3614,26 @@ def generate_timetable():
                     v_key = (venue.id, day)
 
                     if not free(venue_busy, v_key, start_time, end_time):
+                        failure_metrics["blocked_by_venue"] += 1
+                        continue
+
+                    if avoid_consecutive and is_consecutive(
+                        venue_busy,
+                        v_key,
+                        start_time,
+                        end_time,
+                    ):
+                        failure_metrics["blocked_by_consecutive_rule"] += 1
+                        continue
+
+                    if unavailable_periods(
+                        "venue_unavailable",
+                        venue.id,
+                        day,
+                        start_time,
+                        end_time,
+                    ):
+                        failure_metrics["blocked_by_unavailable_period"] += 1
                         continue
 
                     scheduled.append(
@@ -1716,7 +3666,7 @@ def generate_timetable():
         return False
 
     if not place(0):
-        return jsonify({"error": "No conflict-free timetable could be generated."}), 409
+        return generation_failure_response()
 
     try:
         # Save only newly generated entries.
@@ -2041,14 +3991,6 @@ def delete_timetable_entry(entry_id):
         return jsonify({"error": "Could not delete timetable entry."}), 500
 
     return jsonify({"message": "Timetable entry deleted successfully."})
-
-
-# =========================
-# INITIALIZE DATABASE
-# =========================
-
-with app.app_context():
-    db.create_all()
 
 
 if __name__ == "__main__":

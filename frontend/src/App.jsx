@@ -8,6 +8,9 @@ import Institutions from "./pages/Institutions";
 import Timetable from "./pages/Timetable";
 import Dashboard from "./pages/Dashboard";
 import Auth from "./pages/Auth";
+import SetupWizard from "./pages/SetupWizard";
+import ImportExport from "./pages/ImportExport";
+import AcademicCalendar from "./pages/AcademicCalendar";
 import { API, authFetch } from "./api";
 
 import "./App.css";
@@ -20,6 +23,7 @@ function App() {
   );
   const [currentUser, setCurrentUser] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [institutionRefreshKey, setInstitutionRefreshKey] = useState(0);
 
   const [institutionId, setInstitutionId] = useState(() => {
     return localStorage.getItem("smart-timetable-institution") || "";
@@ -75,7 +79,7 @@ function App() {
     return () => {
       ignore = true;
     };
-  }, [authToken]);
+  }, [authToken, institutionRefreshKey]);
 
   useEffect(() => {
     let ignore = false;
@@ -161,6 +165,12 @@ function App() {
     setInstitutionId("");
   }
 
+  function handleWizardComplete(newInstitutionId) {
+    setInstitutionId(String(newInstitutionId));
+    setInstitutionRefreshKey((key) => key + 1);
+    setPage("timetable");
+  }
+
   if (!authChecked) {
     return (
       <main className="auth-loading">
@@ -184,6 +194,39 @@ function App() {
         <p className="menu-label">MAIN MENU</p>
 
         <nav>
+          <a
+            href="#calendar"
+            className={page === "calendar" ? "active" : ""}
+            onClick={(event) => {
+              event.preventDefault();
+              selectPage("calendar");
+            }}
+          >
+            Academic Calendar
+          </a>
+
+          <a
+            href="#import-export"
+            className={page === "import-export" ? "active" : ""}
+            onClick={(event) => {
+              event.preventDefault();
+              selectPage("import-export");
+            }}
+          >
+            Import / Export
+          </a>
+
+          <a
+            href="#setup"
+            className={page === "setup" ? "active" : ""}
+            onClick={(event) => {
+              event.preventDefault();
+              selectPage("setup");
+            }}
+          >
+            Setup Wizard
+          </a>
+
           <a
             href="#dashboard"
             className={page === "dashboard" ? "active" : ""}
@@ -292,7 +335,13 @@ function App() {
             <p className="eyebrow">SMARTTIME MANAGEMENT</p>
 
             <h1>
-              {page === "dashboard"
+              {page === "calendar"
+                ? "Academic Calendar"
+                : page === "import-export"
+                ? "Import / Export"
+                : page === "setup"
+                ? "Setup Wizard"
+                : page === "dashboard"
                 ? "Dashboard"
                 : page === "institutions"
                   ? "Institutions"
@@ -353,7 +402,13 @@ function App() {
           <p className="muted">{institutionStatus}</p>
         </section>
 
-        {page === "institutions" ? (
+        {page === "calendar" ? (
+          <AcademicCalendar institutionId={institutionId} />
+        ) : page === "import-export" ? (
+          <ImportExport institutionId={institutionId} />
+        ) : page === "setup" ? (
+          <SetupWizard onComplete={handleWizardComplete} />
+        ) : page === "institutions" ? (
           <Institutions />
         ) : page === "courses" ? (
           <Courses key={institutionId} institutionId={institutionId} />
