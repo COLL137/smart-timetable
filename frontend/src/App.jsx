@@ -118,9 +118,9 @@ function App() {
         }
 
         setInstitutionStatus(
-          data.length > 0
+          accessibleInstitutions.length > 0
             ? "Institutions loaded"
-            : "No institutions registered",
+            : "No accessible institutions. Claim one in Institutions.",
         );
       } catch {
         if (!ignore) {
@@ -144,13 +144,13 @@ function App() {
     }
   }, [institutionId]);
 
-  const selectedInstitution = institutions.find(
+  const accessibleInstitutions = institutions.filter(
+    (institution) => institution.role && !institution.claimable,
+  );
+
+  const selectedInstitution = accessibleInstitutions.find(
     (institution) => String(institution.id) === institutionId,
-  )?.role
-    ? institutions.find(
-        (institution) => String(institution.id) === institutionId,
-      )
-    : null;
+  );
 
   function selectPage(nextPage) {
     setPage(nextPage);
@@ -389,13 +389,13 @@ function App() {
             id="institution-select"
             value={institutionId}
             onChange={(event) => setInstitutionId(event.target.value)}
-            disabled={institutions.length === 0}
+            disabled={accessibleInstitutions.length === 0}
           >
-            {institutions.length === 0 && (
-              <option value="">No institutions available</option>
+            {accessibleInstitutions.length === 0 && (
+              <option value="">No accessible institutions</option>
             )}
 
-            {institutions.map((institution) => (
+            {accessibleInstitutions.map((institution) => (
               <option key={institution.id} value={String(institution.id)}>
                 {institution.name} (
                 {institution.institution_type === "school"
