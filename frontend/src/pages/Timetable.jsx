@@ -4,19 +4,6 @@ import { API } from "../api";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
 
-const TIME_SLOTS = [
-  "08:00",
-  "09:00",
-  "10:00",
-  "11:00",
-  "12:00",
-  "13:00",
-  "14:00",
-  "15:00",
-  "16:00",
-  "17:00",
-];
-
 export default function Timetable({ institutionId, institutionName }) {
   const [entries, setEntries] = useState([]);
   const [courses, setCourses] = useState([]);
@@ -114,8 +101,12 @@ export default function Timetable({ institutionId, institutionName }) {
         throw new Error(data.error || "Timetable generation failed.");
       }
 
+      const qualityMessage = data.quality?.balanced
+        ? "The timetable is evenly distributed across the week."
+        : "The timetable was scheduled with the available resources.";
+
       setMessage(
-        `Timetable generated successfully. Newly scheduled: ${data.scheduled_count ?? 0}; existing entries preserved: ${data.preserved_count ?? 0}; total entries: ${data.total_count ?? 0}.`,
+        `Timetable generated successfully. Newly scheduled: ${data.scheduled_count ?? 0}; existing entries preserved: ${data.preserved_count ?? 0}; total entries: ${data.total_count ?? 0}. ${qualityMessage}`,
       );
       await loadTimetable();
     } catch (err) {
@@ -210,18 +201,31 @@ export default function Timetable({ institutionId, institutionName }) {
     return entry.lecturer_id ?? getCourse(entry)?.lecturer_id;
   }
 
-  function getLessonsAtTime(day, time) {
-    return entries.filter((entry) => {
-      const startTime = String(entry.start_time).slice(0, 5);
-      const endTime = String(entry.end_time).slice(0, 5);
-
-      return entry.day === day && startTime <= time && endTime > time;
-    });
+  function getEntriesForDay(day) {
+    return entries
+      .filter((entry) => entry.day === day)
+      .sort((a, b) => a.start_time.localeCompare(b.start_time));
   }
+
+  function getCourseDuration(entry) {
+    const start = String(entry.start_time).slice(0, 5);
+    const end = String(entry.end_time).slice(0, 5);
+    const [startHour, startMinute] = start.split(":").map(Number);
+    const [endHour, endMinute] = end.split(":").map(Number);
+
+    return (endHour * 60 + endMinute - startHour * 60 - startMinute) / 60;
+  }
+
+  const scheduledCourses = new Set(entries.map((entry) => entry.course_id)).size;
+  const scheduledGroups = new Set(entries.map((entry) => entry.group_id)).size;
+  const busiestDay = DAYS.map((day) => ({
+    day,
+    count: getEntriesForDay(day).length,
+  })).sort((a, b) => b.count - a.count)[0];
 
   if (loading) {
     return (
-      <section className="panel">
+      <section className="panel timetable-page">
         <p>Loading timetable...</p>
       </section>
     );
@@ -237,17 +241,24 @@ export default function Timetable({ institutionId, institutionName }) {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={generateTimetable}
-          disabled={generating || !institutionId}
-        >
-          {generating ? "Generating..." : "Generate Timetable"}
-        </button>
+        <div className="timetable-actions">
+          <button
+            type="button"
+            className="primary-button"
+            onClick={generateTimetable}
+            disabled={generating || !institutionId}
+          >
+            {generating ? "Generating..." : "Generate Smart Timetable"}
+          </button>
 
-        <button type="button" onClick={() => window.print()}>
-          Print / Export Timetable
-        </button>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => window.print()}
+          >
+            Print / Export
+          </button>
+        </div>
       </div>
 
       <div className="print-heading">
@@ -266,6 +277,27 @@ export default function Timetable({ institutionId, institutionName }) {
 
       {message && <p role="status">{message}</p>}
       {error && <p role="alert">{error}</p>}
+
+      {entries.length > 0 && (
+        <div className="timetable-summary no-print">
+          <article>
+            <span>Scheduled lectures</span>
+            <strong>{entries.length}</strong>
+          </article>
+          <article>
+            <span>Courses placed</span>
+            <strong>{scheduledCourses}</strong>
+          </article>
+          <article>
+            <span>Student groups</span>
+            <strong>{scheduledGroups}</strong>
+          </article>
+          <article>
+            <span>Busiest day</span>
+            <strong>{busiestDay?.count ? busiestDay.day : "—"}</strong>
+          </article>
+        </div>
+      )}
 
       {editingEntry && (
         <form
@@ -343,12 +375,17 @@ export default function Timetable({ institutionId, institutionName }) {
         <p>No timetable entries yet. Click Generate Timetable to create one.</p>
       ) : (
         <>
-          {/* Original hourly weekly timetable */}
           <div className="weekly-timetable">
-            <h3>Weekly Timetable View</h3>
+            <div className="section-heading">
+              <div>
+                <h3>Weekly timetable</h3>
+                <p>Balanced across the week with no resource conflicts.</p>
+              </div>
+              <span className="status-pill">{entries.length} lectures</span>
+            </div>
 
-            <div className="weekly-grid">
-              <div className="weekly-cell weekly-header">Time</div>
+            <div className="weekly-grid calendar-blocks">
+              <div className="weekly-cell weekly-header">Period</div>
 
               {DAYS.map((day) => (
                 <div className="weekly-cell weekly-header" key={day}>
@@ -356,41 +393,46 @@ export default function Timetable({ institutionId, institutionName }) {
                 </div>
               ))}
 
-              {TIME_SLOTS.map((time) => (
-                <div
-                  className="weekly-row-fragment"
-                  key={time}
-                  style={{ display: "contents" }}
-                >
-                  <div className="weekly-cell weekly-time">{time}</div>
+              <div className="weekly-cell weekly-time">
+                08:00–18:00
+              </div>
 
-                  {DAYS.map((day) => {
-                    const lessons = getLessonsAtTime(day, time);
+              {DAYS.map((day) => {
+                const dayEntries = getEntriesForDay(day);
 
-                    return (
-                      <div className="weekly-cell" key={`${day}-${time}`}>
-                        {lessons.map((entry) => {
-                          const course = getCourse(entry);
+                return (
+                  <div
+                    className="weekly-cell calendar-day"
+                    key={day}
+                  >
+                    <h4 className="calendar-day-title">{day}</h4>
+                    {dayEntries.length === 0 ? (
+                      <p className="empty-day">No lectures scheduled</p>
+                    ) : (
+                      dayEntries.map((entry) => {
+                        const course = getCourse(entry);
 
-                          return (
-                            <div className="weekly-lesson" key={entry.id}>
+                        return (
+                          <article className="weekly-lesson" key={entry.id}>
+                            <div className="lesson-topline">
                               <strong>{course?.code || "Course"}</strong>
-
-                              <span>
-                                {entry.start_time}–{entry.end_time}
-                              </span>
-
-                              <span>{findName(groups, entry.group_id)}</span>
-
-                              <span>{findName(venues, entry.venue_id)}</span>
+                              <span>{getCourseDuration(entry)}h</span>
                             </div>
-                          );
-                        })}
-                      </div>
-                    );
-                  })}
-                </div>
-              ))}
+                            <span className="lesson-title">
+                              {course?.title || "Course"}
+                            </span>
+                            <span>
+                              {entry.start_time}–{entry.end_time}
+                            </span>
+                            <span>{findName(groups, entry.group_id)}</span>
+                            <span>{findName(venues, entry.venue_id)}</span>
+                          </article>
+                        );
+                      })
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
 

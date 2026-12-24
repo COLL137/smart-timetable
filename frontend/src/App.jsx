@@ -13,6 +13,7 @@ import "./App.css";
 
 function App() {
   const [institutions, setInstitutions] = useState([]);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const [institutionId, setInstitutionId] = useState(() => {
     return localStorage.getItem("smart-timetable-institution") || "";
@@ -92,9 +93,14 @@ function App() {
     (institution) => String(institution.id) === institutionId,
   );
 
+  function selectPage(nextPage) {
+    setPage(nextPage);
+    setMenuOpen(false);
+  }
+
   return (
     <div className="app">
-      <aside className="sidebar">
+      <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
         <h2>
           Smart<span>Time</span>
         </h2>
@@ -107,7 +113,7 @@ function App() {
             className={page === "dashboard" ? "active" : ""}
             onClick={(event) => {
               event.preventDefault();
-              setPage("dashboard");
+              selectPage("dashboard");
             }}
           >
             Dashboard
@@ -118,7 +124,7 @@ function App() {
             className={page === "institutions" ? "active" : ""}
             onClick={(event) => {
               event.preventDefault();
-              setPage("institutions");
+              selectPage("institutions");
             }}
           >
             Institutions
@@ -129,7 +135,7 @@ function App() {
             className={page === "courses" ? "active" : ""}
             onClick={(event) => {
               event.preventDefault();
-              setPage("courses");
+              selectPage("courses");
             }}
           >
             Courses
@@ -140,7 +146,7 @@ function App() {
             className={page === "lecturers" ? "active" : ""}
             onClick={(event) => {
               event.preventDefault();
-              setPage("lecturers");
+              selectPage("lecturers");
             }}
           >
             Lecturers
@@ -151,7 +157,7 @@ function App() {
             className={page === "venues" ? "active" : ""}
             onClick={(event) => {
               event.preventDefault();
-              setPage("venues");
+              selectPage("venues");
             }}
           >
             Venues
@@ -162,7 +168,7 @@ function App() {
             className={page === "student-groups" ? "active" : ""}
             onClick={(event) => {
               event.preventDefault();
-              setPage("student-groups");
+              selectPage("student-groups");
             }}
           >
             Student Groups
@@ -173,7 +179,7 @@ function App() {
             className={page === "timetable" ? "active" : ""}
             onClick={(event) => {
               event.preventDefault();
-              setPage("timetable");
+              selectPage("timetable");
             }}
           >
             Timetables
@@ -183,8 +189,29 @@ function App() {
         <p className="sidebar-footer">DCOT 205 Project</p>
       </aside>
 
+      {menuOpen && (
+        <button
+          type="button"
+          className="sidebar-backdrop"
+          aria-label="Close navigation"
+          onClick={() => setMenuOpen(false)}
+        />
+      )}
+
       <main className="main" id={page}>
         <header className="topbar">
+          <button
+            type="button"
+            className="menu-toggle"
+            aria-label="Open navigation"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            <span />
+            <span />
+            <span />
+          </button>
+
           <div>
             <p className="eyebrow">SMARTTIME MANAGEMENT</p>
 

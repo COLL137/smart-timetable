@@ -1469,6 +1469,11 @@ def generate_timetable():
 
         day_load[entry.day] += 1
 
+    required_schedule_count = len(assignments) + sum(day_load.values())
+    target_day_load = (
+        required_schedule_count + len(days) - 1
+    ) // len(days)
+
     def place(index):
         if index == len(assignments):
             return True
@@ -1476,9 +1481,12 @@ def generate_timetable():
         group, course = assignments[index]
         duration = course.duration
 
-        ordered_days = sorted(days, key=lambda d: day_load[d])
+        ordered_days = sorted(days, key=lambda d: (day_load[d], d))
 
         for day in ordered_days:
+            if day_load[day] >= target_day_load:
+                continue
+
             for start in start_hours:
 
                 end = start + duration
@@ -1567,6 +1575,10 @@ def generate_timetable():
         app.logger.exception("Timetable generation failed")
         return jsonify({"error": "Could not save timetable."}), 500
 
+    day_counts = {day: day_load[day] for day in days}
+    average_day_load = round(sum(day_counts.values()) / len(days), 2)
+    largest_day_load = max(day_counts.values(), default=0)
+
     return (
         jsonify(
             {
@@ -1575,6 +1587,13 @@ def generate_timetable():
                 "preserved_count": len(existing_entries),
                 "total_count": len(existing_entries) + len(scheduled),
                 "required_count": len(assignments) + len(existing_assignment_keys),
+                "quality": {
+                    "day_counts": day_counts,
+                    "average_day_load": average_day_load,
+                    "largest_day_load": largest_day_load,
+                    "balanced": largest_day_load - min(day_counts.values(), default=0)
+                    <= 1,
+                },
             }
         ),
         201,
