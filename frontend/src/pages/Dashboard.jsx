@@ -183,8 +183,6 @@ export default function Dashboard({ institutionId }) {
           </article>
         </section>
       )}
-
-      <footer>SmartTime · DCOT 205 Academic Project</footer>
     </>
   );
 }
